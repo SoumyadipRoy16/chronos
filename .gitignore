@@ -1,0 +1,25 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+dist/
+*.egg-info/
+.chronos/
+
+# Local tooling and private state
+.agents/
+.codex/
+.aws/
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+build/
+.coverage
+htmlcov/
+.DS_Store

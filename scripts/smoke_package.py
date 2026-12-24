@@ -1,0 +1,117 @@
+"""Verify a built wheel from an isolated environment, with no LLM requests.
+
+Run: uv run --no-project --with ./dist/*.whl python scripts/smoke_package.py
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import subprocess
+import sys
+from importlib.metadata import distribution
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import chronos
+
+
+def main() -> None:
+    package = distribution("chronos-cli")
+    installed_module = Path(package.locate_file("chronos/__init__.py")).resolve()
+    assert installed_module.is_file(), "Install the wheel, not an editable checkout"
+    assert Path(chronos.__file__).resolve() == installed_module
+    executable = Path(sys.executable).parent / "chronos"
+    assert executable.is_file(), "The wheel must provide a console entry point"
+
+    with TemporaryDirectory(prefix="chronos-package-") as directory:
+        root = Path(directory).resolve()
+        home, repo = root / "home", root / "repo"
+        home.mkdir()
+        repo.mkdir()
+        database = home / ".chronos/chronos.db"
+        env = {**os.environ, "HOME": str(home), "CHRONOS_DB_PATH": str(database)}
+
+        def run(*args: str) -> str:
+            return subprocess.run(
+                list(args),
+                cwd=repo,
+                env=env,
+                text=True,
+                capture_output=True,
+                check=True,
+                timeout=90,
+            ).stdout
+
+        def git(*args: str) -> str:
+            return run(
+                "git",
+                "-c",
+                "user.name=Package Test",
+                "-c",
+                "user.email=package-test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            )
+
+        help_text = run(str(executable), "--help")
+        for command in ("init", "ingest", "snapshot", "diff", "ask", "hook", "tui"):
+            assert command in help_text
+        run(str(executable), "init")
+        assert (home / ".chronos/config.toml").is_file()
+        history = root / "history"
+        history.write_text("pytest -q\nTOKEN=package-private-value echo redacted\n")
+        ingest = (str(executable), "ingest", "--history-file", str(history))
+        assert "2 new" in run(*ingest)
+        assert "0 new" in run(*ingest)
+
+        git("init", "--quiet")
+        source = repo / "demo.py"
+        for index in (1, 2):
+            source.write_text(f"print({index})\n")
+            git("add", "demo.py")
+            git("commit", "--quiet", "-m", f"Revision {index}")
+            assert f"snapshot {index}" in run(str(executable), "snapshot")
+        assert "demo.py" in run(str(executable), "diff", "--from", "1", "--to", "2")
+
+        assert "chronos.collectors.hook_collector" in run(
+            str(executable), "hook", "bash"
+        )
+        event = "\0".join(
+            [
+                "package-smoke",
+                "1700000000",
+                "1700000001",
+                str(repo),
+                "3",
+                "echo package-hook",
+                "",
+            ]
+        )
+        subprocess.run(
+            [sys.executable, "-m", "chronos.collectors.hook_collector"],
+            input=event,
+            text=True,
+            cwd=repo,
+            env=env,
+            check=True,
+            timeout=30,
+        )
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 2
+            assert db.execute("SELECT count(*) FROM hook_events").fetchone()[0] == 1
+            assert "package-private-value" not in "\n".join(db.iterdump())
+            assert (
+                db.execute(
+                    "SELECT count(*) FROM timeline_fts "
+                    "WHERE timeline_fts MATCH 'pytest'"
+                ).fetchone()[0]
+                > 0
+            )
+
+    print(f"Installed chronos-cli {package.version}: package smoke test passed.")
+
+
+if __name__ == "__main__":
+    main()

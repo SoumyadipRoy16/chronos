@@ -1,0 +1,60 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "chronos-cli"
+version = "0.1.0"
+description = "Local-first Git, shell, and environment archaeology"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["git", "shell-history", "regression", "sqlite", "developer-tools"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS :: MacOS X",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Debuggers",
+]
+dependencies = [
+    "typer>=0.12",
+    "rich>=13",
+    "textual>=0.80",
+    "pydantic>=2",
+    "litellm>=1",
+    "gitpython>=3.1",
+    "psutil>=6",
+]
+
+[project.scripts]
+chronos = "chronos.cli:app"
+
+[project.urls]
+Repository = "https://github.com/SoumyadipRoy16/chronos"
+Issues = "https://github.com/SoumyadipRoy16/chronos/issues"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chronos"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/scripts", "/pyproject.toml", "/uv.lock", "/README.md", "/CONTRIBUTING.md", "/AGENTS.md", "/LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
