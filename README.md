@@ -1,18 +1,17 @@
 <div align="center">
 
-# CHRONOS
-
 **Your development history, ready to investigate.**
 
-```text
+<pre align="center">
  ██████╗██╗  ██╗██████╗  ██████╗ ███╗   ██╗ ██████╗ ███████╗
 ██╔════╝██║  ██║██╔══██╗██╔═══██╗████╗  ██║██╔═══██╗██╔════╝
 ██║     ███████║██████╔╝██║   ██║██╔██╗ ██║██║   ██║███████╗
 ██║     ██╔══██║██╔══██╗██║   ██║██║╚██╗██║██║   ██║╚════██║
 ╚██████╗██║  ██║██║  ██║╚██████╔╝██║ ╚████║╚██████╔╝███████║
  ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═══╝ ╚═════╝ ╚══════╝
-                  $ chronos ask "What changed?"
-```
+</pre>
+
+<p align="center"><code>$ chronos ask "What changed?"</code></p>
 
 [![CI](https://github.com/SoumyadipRoy16/chronos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SoumyadipRoy16/chronos/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](#requirements)
