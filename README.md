@@ -2,14 +2,14 @@
 
 **Your development history, ready to investigate.**
 
-<pre align="center">
- ██████╗██╗  ██╗██████╗  ██████╗ ███╗   ██╗ ██████╗ ███████╗
-██╔════╝██║  ██║██╔══██╗██╔═══██╗████╗  ██║██╔═══██╗██╔════╝
-██║     ███████║██████╔╝██║   ██║██╔██╗ ██║██║   ██║███████╗
-██║     ██╔══██║██╔══██╗██║   ██║██║╚██╗██║██║   ██║╚════██║
-╚██████╗██║  ██║██║  ██║╚██████╔╝██║ ╚████║╚██████╔╝███████║
- ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═══╝ ╚═════╝ ╚══════╝
-</pre>
+<div align="center">
+<code><em>&nbsp;██████╗██╗&nbsp;&nbsp;██╗██████╗&nbsp;&nbsp;██████╗&nbsp;███╗&nbsp;&nbsp;&nbsp;██╗&nbsp;██████╗&nbsp;███████╗<br>
+██╔════╝██║&nbsp;&nbsp;██║██╔══██╗██╔═══██╗████╗&nbsp;&nbsp;██║██╔═══██╗██╔════╝<br>
+██║&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;███████║██████╔╝██║&nbsp;&nbsp;&nbsp;██║██╔██╗&nbsp;██║██║&nbsp;&nbsp;&nbsp;██║███████╗<br>
+██║&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;██╔══██║██╔══██╗██║&nbsp;&nbsp;&nbsp;██║██║╚██╗██║██║&nbsp;&nbsp;&nbsp;██║╚════██║<br>
+╚██████╗██║&nbsp;&nbsp;██║██║&nbsp;&nbsp;██║╚██████╔╝██║&nbsp;╚████║╚██████╔╝███████║<br>
+&nbsp;╚═════╝╚═╝&nbsp;&nbsp;╚═╝╚═╝&nbsp;&nbsp;╚═╝&nbsp;╚═════╝&nbsp;╚═╝&nbsp;&nbsp;╚═══╝&nbsp;╚═════╝&nbsp;╚══════╝</em></code>
+</div>
 
 <p align="center"><code>$ chronos ask "What changed?"</code></p>
 
