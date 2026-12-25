@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -96,6 +97,41 @@ def test_first_bad_preserves_active_tree_index_and_hooks(
     assert not (repo / "scratch").exists()
     assert not marker.exists()
     assert not git(repo, "for-each-ref", "refs/bisect/")
+
+
+@pytest.mark.parametrize("term", ["bad", "'bad'"])
+def test_completion_wording_across_git_versions(
+    history: tuple[Path, list[str], str],
+    monkeypatch: pytest.MonkeyPatch,
+    term: str,
+) -> None:
+    """Exercise real bisection with both old and Git 2.56 completion messages."""
+    original = bisector.Git.run
+    completions = []
+
+    def run(
+        self: bisector.Git, *args: str, check: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        result = original(self, *args, check=check)
+        if args[0] == "bisect":
+            result.stdout, count = re.subn(
+                r"^([0-9a-f]{40,64}) is the first (?:bad|'bad') commit(?=\n|$)",
+                rf"\1 is the first {term} commit",
+                result.stdout,
+            )
+            if count:
+                completions.append(result.stdout)
+                assert len(completions) == 1, "Repeated an already-complete bisection"
+        return result
+
+    monkeypatch.setattr(bisector.Git, "run", run)
+    repo, commits, command = history
+    before = git(repo, "worktree", "list", "--porcelain")
+    result = execute(prepare(repo, commits[0], commits[-1], command))
+    assert result.first_bad == commits[3]
+    assert len(result.trials) <= 6
+    assert len(completions) == 1
+    assert git(repo, "worktree", "list", "--porcelain") == before
 
 
 @pytest.mark.parametrize(

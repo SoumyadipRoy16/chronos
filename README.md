@@ -37,7 +37,7 @@ AI uses Ollama by default; cloud providers require explicit selection or opt-in
 fallback. Secret patterns are redacted before storage. See the
 [privacy details](#privacy-and-execution-boundaries) for the boundaries.
 
-> **Early release · v0.1.0** — Install from this repository. Historical comparisons
+> **Early release · v0.2.1** — Install from this repository. Historical comparisons
 > need recorded snapshots; Chronos cannot recover state from before collection began.
 
 ## Explore the guide

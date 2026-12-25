@@ -282,8 +282,10 @@ def execute(plan: BisectPlan, *, db_path: Path | None = None) -> BisectResult:
         response = local.run("bisect", "start", "--no-checkout", plan.bad, plan.good)
         for _ in range(128):
             first_line = response.stdout.splitlines()[0] if response.stdout else ""
+            # Newer Git quotes the bisect term; older versions print bare "bad".
+            # Keep matching only the completion line, never commit-message text.
             match = re.fullmatch(
-                r"([0-9a-f]{40,64}) is the first bad commit", first_line
+                r"([0-9a-f]{40,64}) is the first (?:bad|'bad') commit", first_line
             )
             if match:
                 sha = match[1]
