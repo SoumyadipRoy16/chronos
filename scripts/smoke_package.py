@@ -6,6 +6,7 @@ Run: uv run --no-project --with ./dist/*.whl python scripts/smoke_package.py
 from __future__ import annotations
 
 import os
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -56,7 +57,20 @@ def main() -> None:
             )
 
         help_text = run(str(executable), "--help")
-        for command in ("init", "ingest", "snapshot", "diff", "ask", "hook", "tui"):
+        for command in (
+            "init",
+            "ingest",
+            "snapshot",
+            "diff",
+            "ask",
+            "hook",
+            "tui",
+            "git-hook",
+            "doctor",
+            "bisect",
+            "export",
+            "prune",
+        ):
             assert command in help_text
         run(str(executable), "init")
         assert (home / ".chronos/config.toml").is_file()
@@ -74,10 +88,50 @@ def main() -> None:
             git("commit", "--quiet", "-m", f"Revision {index}")
             assert f"snapshot {index}" in run(str(executable), "snapshot")
         assert "demo.py" in run(str(executable), "diff", "--from", "1", "--to", "2")
+        report = run(str(executable), "export", "--from", "1", "--to", "2")
+        assert report.startswith("# Chronos incident summary")
+        assert "package-private-value" not in report
+        test_command = shlex.join(
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; "
+                "raise SystemExit(int('print(2)' in Path('demo.py').read_text()))",
+            ]
+        )
+        bisection = subprocess.run(
+            [
+                str(executable),
+                "bisect",
+                "--good",
+                "HEAD~1",
+                "--bad",
+                "HEAD",
+                "--cmd",
+                test_command,
+            ],
+            input="y\n",
+            cwd=repo,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=90,
+        )
+        assert "First bad commit" in bisection.stdout
 
         assert "chronos.collectors.hook_collector" in run(
             str(executable), "hook", "bash"
         )
+        fish_hook = run(str(executable), "hook", "fish")
+        assert "--on-event fish_preexec" in fish_hook
+        assert "--on-event fish_postexec" in fish_hook
+        assert "3 Git hooks" in run(str(executable), "git-hook", "install")
+        assert "0 Git hooks" in run(str(executable), "git-hook", "install")
+        # Health checks must remain useful with no model server or credentials.
+        env["OLLAMA_API_BASE"] = "http://127.0.0.1:1"
+        assert "Chronos doctor" in run(str(executable), "doctor")
+        assert "3 Git hooks" in run(str(executable), "git-hook", "uninstall")
         event = "\0".join(
             [
                 "package-smoke",
@@ -109,6 +163,15 @@ def main() -> None:
                 ).fetchone()[0]
                 > 0
             )
+
+        maintenance = run(str(executable), "prune", "--older-than", "365", "--vacuum")
+        assert "Removed 1 shell events" in maintenance
+        assert "VACUUM completed" in maintenance
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT count(*) FROM hook_events").fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 2
+            assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert "0 new" in run(*ingest)
 
     print(f"Installed chronos-cli {package.version}: package smoke test passed.")
 

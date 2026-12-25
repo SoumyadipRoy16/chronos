@@ -6,15 +6,25 @@ shell commands, commit messages, and package diffs from the collectors.
 
 from __future__ import annotations
 
+import math
 import os
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA = """
+CREATE TABLE IF NOT EXISTS snapshot_pins (
+    snapshot_id INTEGER PRIMARY KEY REFERENCES snapshots(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS retention_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    cutoff TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS hook_events (
     identity TEXT PRIMARY KEY,
     event_id INTEGER NOT NULL REFERENCES shell_events(id) ON DELETE CASCADE
@@ -140,3 +150,156 @@ def search(
            FROM timeline_fts WHERE timeline_fts MATCH ? ORDER BY rank LIMIT ?""",
         (query, limit),
     ).fetchall()
+
+
+@dataclass(frozen=True)
+class PruneResult:
+    cutoff: str
+    shell_events: int
+    snapshots: int
+    git_commits: int
+    history_markers: int
+    hook_markers: int
+    fts_entries: int
+    invalid_timestamps: int
+    vacuumed: bool
+    warning: str = ""
+
+
+def _epoch(value: str) -> float | None:
+    try:
+        timestamp = datetime.fromisoformat(value)
+        return (
+            timestamp.replace(tzinfo=UTC).timestamp()
+            if timestamp.tzinfo is None
+            else timestamp.timestamp()
+        )
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+def event_is_expired(connection: sqlite3.Connection, timestamp: str) -> bool:
+    row = connection.execute("SELECT cutoff FROM retention_state WHERE id=1").fetchone()
+    if row is None:
+        return False
+    value, cutoff = _epoch(timestamp), _epoch(row[0])
+    return value is not None and cutoff is not None and value < cutoff
+
+
+def prune_database(
+    older_than: float,
+    *,
+    keep_snapshots: int = 1,
+    vacuum: bool = False,
+    path: str | Path | None = None,
+    now: datetime | None = None,
+) -> PruneResult:
+    """Atomically remove old evidence; retain pins and newest N snapshots per repo.
+
+    This explicit maintenance operation requires an initialized current schema.
+    A fixed ingestion watermark prevents deleted history from being imported again.
+    """
+    if not math.isfinite(older_than) or older_than < 0:
+        raise ValueError("Retention days must be finite and nonnegative")
+    if not isinstance(keep_snapshots, int) or keep_snapshots < 0:
+        raise ValueError("Keep-snapshots must be a nonnegative integer")
+    clock = now or datetime.now(UTC)
+    clock = clock.replace(tzinfo=UTC) if clock.tzinfo is None else clock.astimezone(UTC)
+    try:
+        cutoff = clock - timedelta(days=older_than)
+    except OverflowError:
+        raise ValueError(
+            "Retention period is outside the supported date range"
+        ) from None
+    database = (
+        (Path(path) if path is not None else get_db_path()).expanduser().resolve()
+    )
+    tables = (
+        "shell_events",
+        "snapshots",
+        "git_commits",
+        "history_ingestions",
+        "hook_events",
+        "timeline_fts",
+    )
+    with closing(
+        sqlite3.connect(database.as_uri() + "?mode=rw", uri=True, timeout=5)
+    ) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.create_function("chronos_epoch", 1, _epoch, deterministic=True)
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                raise ValueError(
+                    "Prune requires the current schema; run chronos init first"
+                )
+            before = [
+                db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                for table in tables
+            ]
+            invalid = sum(
+                db.execute(
+                    f"SELECT count(*) FROM {table} "
+                    "WHERE chronos_epoch(timestamp) IS NULL"
+                ).fetchone()[0]
+                for table in ("snapshots", "shell_events")
+            )
+            db.execute("CREATE TEMP TABLE expired_snapshots(id INTEGER PRIMARY KEY)")
+            db.execute(
+                """INSERT INTO expired_snapshots
+                   SELECT id FROM snapshots WHERE chronos_epoch(timestamp) < ?
+                   AND id NOT IN (SELECT snapshot_id FROM snapshot_pins)
+                   AND id NOT IN (
+                       SELECT id FROM (
+                           SELECT id, ROW_NUMBER() OVER (
+                               PARTITION BY repo_path
+                               ORDER BY chronos_epoch(timestamp) DESC, id DESC
+                           ) AS position FROM snapshots
+                       ) WHERE position <= ?
+                   )""",
+                (cutoff.timestamp(), keep_snapshots),
+            )
+            # Older schemas did not give git_commits an ON DELETE CASCADE clause.
+            db.execute(
+                "DELETE FROM git_commits "
+                "WHERE snapshot_id IN (SELECT id FROM expired_snapshots)"
+            )
+            db.execute(
+                "DELETE FROM snapshots WHERE id IN (SELECT id FROM expired_snapshots)"
+            )
+            db.execute(
+                "DELETE FROM shell_events WHERE chronos_epoch(timestamp) < ?",
+                (cutoff.timestamp(),),
+            )
+            # Foreign keys remove history/hook markers and package states. FTS5
+            # is standalone: explicitly remove dangling entries in the same commit.
+            db.execute("""DELETE FROM timeline_fts WHERE
+                (source_type='shell' AND NOT EXISTS (
+                    SELECT 1 FROM shell_events WHERE id=timeline_fts.source_id)) OR
+                (source_type='git' AND NOT EXISTS (
+                    SELECT 1 FROM git_commits WHERE id=timeline_fts.source_id)) OR
+                (source_type='packages' AND NOT EXISTS (
+                    SELECT 1 FROM snapshots WHERE id=timeline_fts.source_id))""")
+            db.execute(
+                """INSERT INTO retention_state VALUES (1, ?)
+                   ON CONFLICT(id) DO UPDATE SET cutoff=excluded.cutoff
+                   WHERE chronos_epoch(excluded.cutoff)
+                       > chronos_epoch(retention_state.cutoff)""",
+                (cutoff.isoformat(),),
+            )
+            after = [
+                db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                for table in tables
+            ]
+        vacuumed, warning = False, ""
+        if vacuum:
+            try:
+                db.execute("VACUUM")
+                vacuumed = True
+            except sqlite3.Error:
+                warning = (
+                    "Pruning committed, but VACUUM failed; "
+                    "close other connections and retry."
+                )
+    removed = [a - b for a, b in zip(before, after, strict=True)]
+    return PruneResult(cutoff.isoformat(), *removed, invalid, vacuumed, warning)

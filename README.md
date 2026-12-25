@@ -2,14 +2,9 @@
 
 **Your development history, ready to investigate.**
 
-<pre align="center">
- ██████╗██╗  ██╗██████╗  ██████╗ ███╗   ██╗ ██████╗ ███████╗
-██╔════╝██║  ██║██╔══██╗██╔═══██╗████╗  ██║██╔═══██╗██╔════╝
-██║     ███████║██████╔╝██║   ██║██╔██╗ ██║██║   ██║███████╗
-██║     ██╔══██║██╔══██╗██║   ██║██║╚██╗██║██║   ██║╚════██║
-╚██████╗██║  ██║██║  ██║╚██████╔╝██║ ╚████║╚██████╔╝███████║
- ╚═════╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═══╝ ╚═════╝ ╚══════╝
-</pre>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/SoumyadipRoy16/chronos/main/docs/assets/chronos-banner.svg" alt="CHRONOS" width="800">
+</p>
 
 <p align="center"><code>$ chronos ask "What changed?"</code></p>
 
@@ -28,7 +23,7 @@ SQLite so you can compare recorded states or ask an AI investigator what changed
 
 | Record | Compare | Investigate |
 | :--- | :--- | :--- |
-| Import Bash, Zsh, and Fish history; capture live Bash/Zsh activity | See code changes, failed commands, and package/environment drift | Ask questions with local Ollama or browse an interactive Textual timeline |
+| Import Bash, Zsh, and Fish history; capture live Bash/Zsh/Fish activity | See code changes, failed commands, and package/environment drift | Ask questions with local Ollama or browse an interactive Textual timeline |
 
 **Local by default.** Collection, diffs, and the timeline work without an LLM.
 AI uses Ollama by default; cloud providers require explicit selection or opt-in
@@ -40,14 +35,15 @@ fallback. Secret patterns are redacted before storage. See the
 
 ## Explore the guide
 
-[Shell hooks](#live-shell-hooks) · [Interactive TUI](#interactive-timeline) ·
+[Shell hooks](#live-shell-hooks) · [Git hooks](#automatic-git-snapshots) ·
+[Doctor](#health-diagnostics) · [Interactive TUI](#interactive-timeline) ·
 [Development](#development-and-verification) · [Packaging](#packaging) ·
 [Troubleshooting](#troubleshooting)
 
 ## Requirements
 
 - Python **3.11+**, Git, and SQLite with **FTS5** support.
-- Linux or macOS. Live hooks require **Bash 5+** or **Zsh**.
+- Linux or macOS. Live hooks support **Bash 5+**, **Zsh**, and **Fish 3.7+**.
 - Ollama and a tool-capable model for local AI investigations. Collection,
   comparisons, and timeline browsing work without a model server.
 - Node/npm, Rust, and uv are optional snapshot inputs; missing tools are recorded
@@ -121,8 +117,14 @@ chronos ask "What changed between snapshots 1 and 2?" --repo .
 | `chronos snapshot --repo .` | Capture Git and environment state |
 | `chronos diff --from 1 --to 2` | Compare recorded states with a Rich summary |
 | `chronos ask "question"` | Investigate using read-only tools and an LLM |
-| `chronos hook bash` | Print a Bash hook; use `zsh` for Zsh |
+| `chronos hook bash` | Print a Bash hook; also supports `zsh` and `fish` |
 | `chronos tui --repo .` | Browse the interactive timeline |
+| `chronos git-hook install --repo .` | Append automatic Git snapshot hooks |
+| `chronos git-hook uninstall --repo .` | Remove only Chronos Git hook blocks |
+| `chronos doctor --repo .` | Check local storage, hooks, and Ollama |
+| `chronos bisect --good <ref> --bad <ref> --cmd "pytest -q"` | Find a regression in an isolated temporary worktree |
+| `chronos export --from 1 --to 2` | Print a redacted Markdown incident summary |
+| `chronos prune --older-than 90 --vacuum` | Remove old evidence and reclaim disk space |
 
 Every command supports `--help`.
 
@@ -215,9 +217,37 @@ cwd and exit codes are unknown; missing timestamps use the history file's mtime.
 
 `chronos.storage.db` provides versioned schema initialization, transactional
 connections with foreign-key enforcement, and parameterized FTS5 searches.
-Schema version 3 includes ingestion checkpoints, commit records, and hook-event
+Schema version 4 includes retention state and snapshot pins, alongside ingestion
+checkpoints, commit records, and hook-event
 deduplication. Initialization upgrades earlier schemas while preserving records. Collectors populate the standalone `timeline_fts` index in the same
 transaction as their source records; direct SQL edits do not update it automatically.
+
+## Lockfile and container drift
+
+Snapshots record SHA-256 digests of root-level `uv.lock`, `package-lock.json`,
+`poetry.lock`, `Cargo.lock`, `Dockerfile`, `docker-compose.yml`, `pnpm-lock.yaml`,
+`yarn.lock`, and `compose.yaml`. File contents are never stored or indexed.
+Missing files are recorded as absent; unreadable files, symlinks, special files,
+files over 32 MiB, and files modified while being read are unobserved.
+
+When Docker is installed, snapshots optionally use a read-only
+[`docker ps --format`](https://docs.docker.com/reference/cli/docker/container/ls/)
+request to record running container names and image references (tags or IDs).
+The request has a three-second timeout. Missing Docker, an unavailable daemon,
+or malformed output does not fail a snapshot. Set `CHRONOS_COLLECT_DOCKER=0` to
+disable this collection, including in shell and Git-hook workers.
+
+Docker observations cover the **configured daemon**, not just this repository's
+containers. Keep Docker context consistent when comparing snapshots. Names and
+images pass through secret redaction; container environment variables, commands,
+labels, credentials, and logs are not requested. Image tags are references, not
+content digests: replacing an image behind the same tag cannot be detected.
+
+`chronos diff --from 1 --to 2` and the TUI **Env Drift** tab show added, removed,
+and changed file digests and container images. The TUI also shows the selected
+snapshot's recorded values. Unavailable observations and older snapshots without
+these fields remain unknown; they never imply a file or container was removed.
+No database migration is needed for these additive fingerprint fields.
 
 ## Time-travel comparisons
 
@@ -261,6 +291,78 @@ text conversion disabled. Missing Git objects still allow shell/environment
 comparison. Unavailable package-manager data is marked unknown, rather than
 reported as package removals. New snapshots record which managers were observed;
 legacy optional-manager snapshots without that evidence are handled conservatively.
+
+## Isolated regression bisection
+
+```sh
+chronos bisect --good v1.0 --bad HEAD --cmd "python -m pytest -q" --repo .
+chronos bisect --good HEAD~10 --bad HEAD --cmd "python check.py" --timeout 30
+```
+
+Chronos resolves both refs to commits and requires good to be a distinct ancestor
+of bad. After you confirm the displayed command, it creates a disposable detached
+[Git worktree](https://git-scm.com/docs/git-worktree), validates both endpoints,
+and uses Git's bisection algorithm to find a first bad commit, including across
+merge history. It reports the commit, redacted test output, and recorded environment
+drift between that commit and its first parent when comparable snapshots exist.
+Snapshot context is not proof of causation.
+
+Chronos does not check out, clean, reset, or stash your active working tree or
+index. Its Git operations disable hooks, fsmonitor, checkout filters, and recursive
+submodule updates. Every trial starts from a clean checkout **inside the temporary
+worktree**, so generated files and tracked edits cannot contaminate the next trial.
+An existing bisection session in your active worktree is preserved.
+
+The test command is parsed as one executable invocation with `shell=False`.
+Pipes, redirection, expansion, and chained shell commands are not interpreted;
+use a reviewed script for complex tests. Commands containing inline credentials
+or redacted text are refused. Dependencies must already be available in the
+interpreter/environment you choose; Chronos does not install them or initialize
+submodules.
+
+**A worktree is isolation for Git state, not a security sandbox.** A test script
+can access the network, shared Git refs/objects, your environment, or absolute
+paths outside its working directory. Only confirm commands you trust. Confirmation
+is required on every invocation, including noninteractive usage.
+
+Exit `0` means good, `1`–`124` mean bad, and `125` skips an untestable commit.
+Signals and exit codes `126` or higher abort the run. Skips that prevent a unique
+answer are reported as inconclusive. The search assumes a reproducible test and
+a good-to-bad transition; fluctuating or later-fixed regressions can mislead bisection.
+
+`--timeout` bounds each trial (default 60 seconds, maximum 3600). A timeout aborts;
+it never labels the commit bad. The test process group is terminated on completion,
+timeout, and interruption, including ordinary background children. Processes that
+explicitly detach into a new session are outside that group. Output is captured
+in memory and redacted before display; output exceeding 64 KiB is omitted entirely.
+Git operations have a separate 15-second timeout, and searches stop after 128 steps.
+
+A `finally` cleanup removes only the worktree created by that run, even on failed
+tests or interruption. If Git refuses removal, Chronos reports failure and leaves
+the temporary path available for recovery instead of claiming cleanup succeeded.
+An uncatchable process kill can also require manual cleanup with `git worktree remove`.
+
+## Incident export
+
+```sh
+chronos export --from 1 --to 2
+chronos export --from yesterday --to now --repo . --output incident.md
+chronos export --from 1 --to 2 --format json --output incident.json
+```
+
+The default output is plain Markdown suitable for reviewing and pasting into a
+GitHub Issue: snapshot times and commit range, recorded OS/runtime summaries,
+package/lockfile/container drift, environment key-name changes, and failed commands.
+It reuses the read-only timeline diff; no model is called and nothing is posted
+or uploaded. Commands without a known cwd remain explicitly labeled unknown.
+Successful commands are omitted.
+
+Export applies secret redaction again, removes terminal control sequences, replaces
+known repository/home path prefixes with placeholders, and escapes Markdown/HTML
+in evidence. Raw file contents and environment values are not included. Review the
+report before sharing: pattern-based redaction cannot identify every private fact.
+`--output` creates a new file with mode `0600` and refuses existing files or symlinks.
+Without that option, stdout contains only the report, suitable for shell redirection.
 
 ## AI investigations
 
@@ -343,9 +445,23 @@ eval "$(chronos hook bash)"
 eval "$(chronos hook zsh)"
 ```
 
+For Fish, use its source pipeline:
+
+```fish
+chronos hook fish | source
+```
+
+The Fish implementation registers [`fish_preexec` / `fish_postexec`](https://fishshell.com/docs/current/language.html#event-handlers)
+without replacing existing handlers. It uses whole-second epoch start times and
+Fish's millisecond `CMD_DURATION`. Because Fish executes builtin pipeline producers
+synchronously, entries whose command plus cwd exceed 768 characters are skipped
+to keep the UTF-8 payload below a 4 KiB pipe buffer. This avoids blocking the prompt
+if the recorder is slow; skipped entries can still be imported from saved history.
+
 For startup-file integration with an installed `chronos` executable, add
 `eval "$(chronos hook bash)"` to `.bashrc`, or
-`eval "$(chronos hook zsh)"` to `.zshrc`. Chronos only prints the hook; it never
+`eval "$(chronos hook zsh)"` to `.zshrc`, or `chronos hook fish | source` inside an
+interactive guard in `~/.config/fish/config.fish`. Chronos only prints the hook; it never
 edits these files. The generated hook uses the interpreter that generated it,
 so regenerate it if that environment is moved or removed. Bash 3/4 are not
 supported by the live hook; their saved histories can still be imported.
@@ -369,8 +485,72 @@ shell event. Recording is best effort; abrupt shell/process termination and
 oversized entries (over 1 MiB) may lose an event. Hook records and bulk history
 imports are separate streams and can overlap.
 
-Schema version 3 adds hook-event deduplication while retaining earlier records.
+Schema version 4 retains hook-event deduplication and adds maintenance metadata.
+Run `chronos init` to upgrade an existing database before pruning.
 No hook reads `.env` files or runs the captured command a second time.
+
+## Automatic Git snapshots
+
+```sh
+chronos git-hook install --repo .
+chronos doctor --repo .
+chronos git-hook uninstall --repo .
+```
+
+Opt in to background snapshots after checkout, merge, and rewrite operations
+(such as amend/rebase). The installer appends marked Chronos blocks to
+`post-checkout`, `post-merge`, and `post-rewrite`. It uses Git's effective hooks
+directory, honoring `core.hooksPath`, submodules, and linked worktrees
+([Git hook semantics](https://git-scm.com/docs/githooks)). A shared
+hooks directory affects every working tree that uses it; the background worker
+resolves the triggering working tree rather than pinning the installation repo.
+
+Existing shell-hook bytes remain intact. New hooks use mode `0755`; existing
+permission bits are preserved while execute bits are enabled. Repeated installation
+is a no-op. Uninstall removes only the marked block, restores the original bytes
+and permissions, and deletes a Chronos-created hook only when no user additions
+remain. An empty `.chronos-hook.lock` file is retained to coordinate concurrent
+installers. Installation preflights all three hooks before editing and rejects
+symlinks, hardlinks, non-shell interpreters, interpreter flags, CRLF scripts, and
+malformed or duplicated Chronos markers.
+
+The appended block leaves user stdin/stdout intact and preserves the preceding
+exit status. Existing logic still controls execution: an earlier `exit`, `exec`,
+failing `set -e` command, or a changed working directory can bypass or prevent
+collection. Review such hooks before enabling integration. No existing logic is
+rewritten to force the collector to run.
+
+Snapshots are best effort and non-blocking, with all background streams detached.
+They use the same redaction and storage path as `chronos snapshot`, make no model
+requests, and inherit `CHRONOS_DB_PATH`. Rapid Git operations can finish before a
+worker reads HEAD; the snapshot reflects the state observed by that worker.
+The hook pins the current Python executable; uninstall/reinstall after moving
+or replacing its environment. Shell-triggered snapshots and Git hooks can overlap.
+
+## Health diagnostics
+
+`chronos doctor --repo .` renders an actionable Rich table for Python, SQLite
+FTS5, database schema/integrity, Bash/Zsh/Fish integration, Git hooks, and Ollama.
+Use `--timeout 5` to increase the default two-second database/HTTP check budget
+(maximum ten seconds). Git discovery has a separate five-second timeout.
+
+Doctor opens the database read-only, never creates/migrates it, and never sources
+startup files or executes suggested repairs. Missing optional integrations are
+warnings; failures such as unavailable FTS5, corruption, or a newer incompatible
+schema produce exit code `1`. Warnings alone produce exit code `0`.
+
+New Bash/Zsh/Fish hook scripts export `CHRONOS_SHELL_HOOK` when activated. Doctor reports
+that inherited signal, **not independently verified parent-shell state**. Reload
+`chronos hook bash` / `chronos hook zsh`, or source `chronos hook fish`,
+in a fresh shell to get the signal after
+upgrading. Without it, activation is unknown; startup-file text is not proof.
+Fish uses `chronos hook fish | source`; saved Fish history ingestion also remains available.
+
+Ollama diagnostics issue only a bounded [`GET /api/tags`](https://docs.ollama.com/api/tags)
+to the configured loopback
+server and check whether the configured model is listed. Non-local URLs, credentials
+in URLs, and redirects are not followed; proxy environment variables are ignored.
+Cloud models are skipped. Doctor does not send prompts, history, or API keys.
 
 ## Interactive timeline
 
@@ -422,13 +602,47 @@ uv run pytest -q
 
 Tests use temporary databases and Git repositories, mocked model responses, and
 Textual's headless pilot. They do not need cloud credentials or an Ollama server.
-Real hook tests require Bash 5+ and Zsh; install modern Bash on macOS and put it
-on PATH before running the suite. Zsh tests skip when Zsh is unavailable.
+Real hook tests require Bash 5+, Zsh, and Fish 3.7+; install modern Bash on macOS and put it
+on PATH before running the suite. Zsh/Fish tests skip only when the corresponding shell is unavailable.
+`CHRONOS_TEST_FISH` can select a locally installed Fish binary; Fish integration
+tests use a pseudo-terminal to exercise actual interactive execution events.
 
 [GitHub Actions CI](.github/workflows/ci.yml) runs on Linux and macOS with Python
 3.11, 3.12, 3.13, and 3.14. Each job installs the locked dependencies, checks Ruff
 and formatting, runs the tests, builds distributions, and smoke-tests the wheel
-in a separate environment. CI installs the required shells and needs no API keys.
+in a separate environment. CI installs all three required shells and needs no API keys.
+
+## Database retention
+
+```sh
+chronos init                         # Upgrade existing databases to schema 4.
+chronos prune --older-than 90
+chronos prune --older-than 90 --keep-snapshots 3 --vacuum
+```
+
+Pruning is an explicit, permanent deletion operation. It removes shell events and
+snapshots **strictly before** the UTC cutoff, with their dependent Git/package
+records, deduplication markers, and dangling FTS entries in one transaction.
+Records exactly on the cutoff are retained. Invalid timestamps are retained and
+reported instead of being guessed.
+
+By default, the newest snapshot in **each repository** is kept; use
+`--keep-snapshots N` to change that count, or `0` to disable this protection.
+Snapshots referenced by the `snapshot_pins` table are always preserved. The pin
+registry is a storage-level facility; there is no pin/unpin CLI in this release.
+Protected snapshot evidence can therefore be older than the requested cutoff.
+
+A fixed retention watermark prevents later imports or delayed hook events from
+reintroducing shell records older than the last prune cutoff. Source checkpoints
+are retained so unchanged history remains idempotent. The watermark only moves
+forward; it is not an automatic recurring cleanup policy. This affects imports
+from every repository in the database, including previously unseen old histories.
+The command never truncates or edits your actual shell history files.
+
+`--vacuum` runs SQLite `VACUUM` after the deletion transaction commits. It can
+require extra disk space and an exclusive write lock. If it fails, the command
+reports that pruning already committed and exits nonzero; close other connections
+and retry. Without vacuum, SQLite may retain freed pages for reuse.
 
 ## Packaging
 
@@ -447,7 +661,48 @@ FTS indexing and secret redaction without any model requests.
 The source distribution includes source, tests, smoke tooling, lockfile, README,
 and license. The wheel contains the runtime package and metadata. Local agent
 skills, working databases, virtual environments, and Git metadata are excluded.
-Nothing is published by the build or CI workflow.
+Nothing is published by local builds or the CI workflow. Publishing is confined
+to the tag-triggered release workflow described below.
+
+## PyPI release automation
+
+[release.yml](.github/workflows/release.yml) runs on pushed `v*` tags. It first
+reuses the Linux/macOS Python 3.11–3.14 CI matrix (Ruff, formatting, pytest, builds,
+and installed-wheel smoke tests). A separate build job checks that the tag exactly
+matches `v` plus the version in `pyproject.toml`, builds distributions, smoke-tests
+the wheel, and uploads those verified artifacts. The publishing job downloads
+only those artifacts and uses [PyPI Trusted Publishing](https://docs.pypi.org/trusted-publishers/using-a-publisher/).
+Only that job has `id-token: write`; no PyPI password or long-lived token is used.
+
+Before the first release, configure the PyPI project/pending publisher for:
+
+| Setting | Value |
+| --- | --- |
+| Project | `chronos-cli` (must be available or controlled by you) |
+| GitHub owner | `SoumyadipRoy16` |
+| Repository | `chronos` |
+| Workflow | `release.yml` |
+| GitHub environment | `pypi` |
+
+Create the matching `pypi` GitHub environment and configure its release protections.
+Update the package version and lockfile together, verify locally, then intentionally
+create and push the matching tag. This implementation does not create tags or
+publish a package; the publisher/environment still require account-side setup.
+
+Once a release from **this repository** has been published and verified, installation
+can use the index package:
+
+```sh
+uvx --from chronos-cli chronos --help
+pipx install chronos-cli
+```
+
+Until then, use the checkout-based installation above. For a one-off run directly
+from a checkout:
+
+```sh
+uvx --from . chronos --help
+```
 
 ## Troubleshooting
 

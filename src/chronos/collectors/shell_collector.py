@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Literal
 
 from chronos.security.redactor import redact_text
-from chronos.storage.db import connect, initialize_database
+from chronos.storage.db import connect, event_is_expired, initialize_database
 
 Shell = Literal["bash", "zsh", "fish"]
 
@@ -156,6 +156,8 @@ def ingest_history(path: Path, shell: Shell, *, db_path: Path | None = None) -> 
         occurrences: Counter[str] = Counter()
         inserted = 0
         for event in events:
+            if event_is_expired(db, event.timestamp or fallback):
+                continue
             command = redact_text(event.command)
             identity = hashlib.sha256(
                 f"{event.timestamp}\0{event.duration_ms}\0{command}".encode()

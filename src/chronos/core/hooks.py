@@ -13,6 +13,7 @@ if (( BASH_VERSINFO[0] < 5 )); then
     return 0
 fi
 _CHRONOS_HOOK_INSTALLED=1
+unset CHRONOS_SHELL_HOOK
 _chronos_ready=0
 _chronos_enabled=0
 _chronos_pending=0
@@ -74,6 +75,7 @@ _chronos_install() {
         unset _CHRONOS_HOOK_INSTALLED
     else
         _chronos_enabled=1
+        export CHRONOS_SHELL_HOOK=bash
         PROMPT_COMMAND=(_chronos_save_status
             "${_chronos_previous_prompt[@]}" _chronos_precmd)
         trap '_chronos_preexec' DEBUG
@@ -94,6 +96,7 @@ _ZSH = r"""# Chronos: source in an interactive Zsh shell.
 [[ ${_CHRONOS_HOOK_INSTALLED-} == 1 ]] && return 0
 zmodload zsh/datetime || return 0
 _CHRONOS_HOOK_INSTALLED=1
+unset CHRONOS_SHELL_HOOK
 _chronos_pending=0
 _chronos_counter=0
 _chronos_session="$$-$EPOCHREALTIME"
@@ -123,11 +126,63 @@ _chronos_precmd() {
 typeset -ga preexec_functions precmd_functions
 preexec_functions+=(_chronos_preexec)
 precmd_functions=(_chronos_precmd "${precmd_functions[@]}")
+export CHRONOS_SHELL_HOOK=zsh
+"""
+
+
+_FISH = r"""# Chronos: source in an interactive Fish shell.
+status is-interactive; or return 0
+set -q _CHRONOS_FISH_HOOK_INSTALLED; and return 0
+set -g _CHRONOS_FISH_HOOK_INSTALLED 1
+set -g _chronos_fish_pending 0
+set -g _chronos_fish_counter 0
+set -g _chronos_fish_session "$fish_pid-"(random)"-"(command date +%s)
+function _chronos_fish_preexec --on-event fish_preexec
+    set -l previous_status $status
+    set -g _chronos_fish_command "$argv[1]"
+    set -g _chronos_fish_started (command date +%s)
+    set -g _chronos_fish_cwd "$PWD"
+    set -g _chronos_fish_counter (math "$_chronos_fish_counter + 1")
+    set -g _chronos_fish_pending 1
+    return $previous_status
+end
+function _chronos_fish_postexec --on-event fish_postexec
+    set -l command_status $status
+    set -l duration_ms $CMD_DURATION
+    if test "$_chronos_fish_pending" = 1
+        # Fish executes builtin pipeline producers synchronously. Keep the whole
+        # UTF-8 payload below a 4 KiB pipe buffer, even when the worker is slow.
+        set -l payload_chars (string length -- \
+            "$_chronos_fish_command$_chronos_fish_cwd")
+        if test "$payload_chars" -gt 768
+            set -g _chronos_fish_pending 0
+            set -e _chronos_fish_command
+            return $command_status
+        end
+        set -l ended (math --scale=6 "$_chronos_fish_started + $duration_ms / 1000")
+        builtin printf '%s\0' "$_chronos_fish_session-$_chronos_fish_counter" \
+            "$_chronos_fish_started" "$ended" "$_chronos_fish_cwd" \
+            "$command_status" "$_chronos_fish_command" | \
+            command __WORKER__ >/dev/null 2>&1 &
+        builtin disown $last_pid 2>/dev/null
+    end
+    set -g _chronos_fish_pending 0
+    set -e _chronos_fish_command
+    return $command_status
+end
+set -gx CHRONOS_SHELL_HOOK fish
 """
 
 
 def render_hook(shell: str) -> str:
-    if shell not in {"bash", "zsh"}:
-        raise ValueError("Choose bash or zsh")
-    worker = f"{shlex.quote(sys.executable)} -m chronos.collectors.hook_collector"
-    return {"bash": _BASH, "zsh": _ZSH}[shell].replace("__WORKER__", worker)
+    if shell not in {"bash", "zsh", "fish"}:
+        raise ValueError("Choose bash, zsh, or fish")
+    executable = shlex.quote(sys.executable)
+    if shell == "fish":
+        executable = (
+            "'" + sys.executable.replace("\\", "\\\\").replace("'", "\\'") + "'"
+        )
+    worker = f"{executable} -m chronos.collectors.hook_collector"
+    return {"bash": _BASH, "zsh": _ZSH, "fish": _FISH}[shell].replace(
+        "__WORKER__", worker
+    )

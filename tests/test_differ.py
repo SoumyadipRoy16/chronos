@@ -213,7 +213,10 @@ def test_natural_time_and_timezone(timeline: Timeline) -> None:
 
 
 def test_hashes_and_explicit_ids(timeline: Timeline) -> None:
-    result = compare(timeline, timeline.before_sha[:8], f"commit:{timeline.after_sha}")
+    prefix = timeline.before_sha[:8]
+    # All-digit abbreviated hashes use the explicit commit syntax, not snapshot IDs.
+    reference = f"commit:{prefix}" if prefix.isdecimal() else prefix
+    result = compare(timeline, reference, f"commit:{timeline.after_sha}")
     assert (result.start.id, result.end.id) == (timeline.first, timeline.second)
     result = compare(timeline, f"snapshot:{timeline.first}", str(timeline.second))
     assert result.start.id == timeline.first

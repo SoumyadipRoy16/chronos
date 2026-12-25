@@ -4,7 +4,7 @@ Thanks for helping make development history easier to investigate.
 
 ## Set up a checkout
 
-Use Python 3.11+, Git, and uv. Install Bash 5+ and Zsh to exercise both live-hook
+Use Python 3.11+, Git, and uv. Install Bash 5+, Zsh, and Fish 3.7+ to exercise both live-hook
 integrations; on macOS, put the modern Bash executable on PATH.
 
 ```sh
@@ -37,8 +37,8 @@ uv build --no-sources
 uv run --no-project --with ./dist/*.whl python scripts/smoke_package.py
 ```
 
-Tests require no API keys or running model server. Zsh tests skip if Zsh is
-unavailable; CI installs both supported shells. GitHub Actions checks Linux and
+Tests require no API keys or running model server. Zsh/Fish tests skip if their shell is
+unavailable; CI installs all three supported shells. GitHub Actions checks Linux and
 macOS on Python 3.11–3.14.
 
 Describe the problem, resulting behavior, and verification in your pull request.

@@ -2,8 +2,10 @@ name: CI
 
 on:
   push:
+    tags-ignore: ["v*"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -42,22 +44,24 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
-      - name: Install Zsh on Linux
+      - name: Install integration shells on Linux
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes zsh
+          sudo apt-get install --yes zsh fish
 
-      - name: Install modern Bash on macOS
+      - name: Install integration shells on macOS
         if: runner.os == 'macOS'
         run: |
           brew list --versions bash >/dev/null 2>&1 || brew install bash
+          brew list --versions fish >/dev/null 2>&1 || brew install fish
           echo "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
 
       - name: Verify shell prerequisites
         run: |
           bash -c 'test "${BASH_VERSINFO[0]}" -ge 5'
           zsh --version
+          fish --version
 
       - name: Install locked dependencies
         run: uv sync --locked --all-groups

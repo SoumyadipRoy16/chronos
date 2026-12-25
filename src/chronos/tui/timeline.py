@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Literal
 
 from chronos.agent.tools import InvestigationTools
-from chronos.core.differ import _stored_time, compare_timeline
+from chronos.collectors.env_collector import LOCKFILES
+from chronos.core.differ import _stored_time, compare_timeline, valid_digest
 from chronos.security.redactor import redact_text
 from chronos.storage.db import SCHEMA_VERSION
 
@@ -192,6 +193,32 @@ def inspect_entry(database: Path, entry: TimelineEntry) -> tuple[str, str]:
             env_text += "\n\nEnvironment keys (values not captured):\n" + "\n".join(
                 redact_text(key) for key in fingerprint.get("env_keys", [])
             )
+            lockfiles = fingerprint.get("lockfiles")
+            env_text += "\n\nLockfiles / manifests (SHA-256):\n"
+            for name in LOCKFILES:
+                if not isinstance(lockfiles, dict) or name not in lockfiles:
+                    value = "Unobserved"
+                elif lockfiles[name] is None:
+                    value = "Absent"
+                else:
+                    value = (
+                        lockfiles[name]
+                        if valid_digest(lockfiles[name])
+                        else "Unobserved"
+                    )
+                env_text += f"{name}: {value}\n"
+            containers = fingerprint.get("containers")
+            env_text += "\nRunning Docker containers (configured daemon):\n"
+            if isinstance(containers, dict):
+                env_text += (
+                    "\n".join(
+                        redact_text(f"{name}: {image}")
+                        for name, image in sorted(containers.items())
+                    )
+                    or "None running"
+                )
+            else:
+                env_text += "Unobserved / unavailable"
             earlier = [
                 row
                 for row in db.execute(
@@ -226,6 +253,16 @@ def inspect_entry(database: Path, entry: TimelineEntry) -> tuple[str, str]:
             )
         for change in comparison.environment.versions:
             env_text += f"{change.name}: {change.before} → {change.after}\n"
+        for label, changes in (
+            ("SHA-256", comparison.environment.lockfiles),
+            ("Docker image", comparison.environment.containers),
+        ):
+            for change in changes:
+                env_text += (
+                    f"{label}: {change.name}: {change.before or 'absent'} → "
+                    f"{change.after or 'absent'} ({change.kind})\n"
+                )
+        env_text += "\n" + "\n".join(comparison.environment.notes)
         env_text += "\nAdded keys: " + ", ".join(comparison.environment.env_keys_added)
         env_text += "\nRemoved keys: " + ", ".join(
             comparison.environment.env_keys_removed

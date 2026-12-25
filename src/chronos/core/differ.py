@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from chronos.collectors.env_collector import LOCKFILES
 from chronos.security.redactor import REDACTED, redact_text
 from chronos.storage.db import SCHEMA_VERSION, get_db_path
 
@@ -63,9 +64,17 @@ class ValueChange(BaseModel):
     after: str | None = None
 
 
+class ArtifactChange(ValueChange):
+    kind: Literal["added", "removed", "changed"]
+
+
 class EnvironmentDiff(BaseModel):
     packages: list[PackageChange] = Field(default_factory=list)
     unavailable_managers: list[str] = Field(default_factory=list)
+    lockfiles: list[ArtifactChange] = Field(default_factory=list)
+    containers: list[ArtifactChange] = Field(default_factory=list)
+    unavailable_lockfiles: list[str] = Field(default_factory=list)
+    containers_available: bool = False
     env_keys_added: list[str] = Field(default_factory=list)
     env_keys_removed: list[str] = Field(default_factory=list)
     versions: list[ValueChange] = Field(default_factory=list)
@@ -248,6 +257,73 @@ def _manager_observed(
     return manager == "pip" or manager in packages
 
 
+def _artifact_change(
+    name: str, before: str | None, after: str | None
+) -> ArtifactChange:
+    return ArtifactChange(
+        name=redact_text(name),
+        before=redact_text(before) if before is not None else None,
+        after=redact_text(after) if after is not None else None,
+        kind="added" if before is None else "removed" if after is None else "changed",
+    )
+
+
+def valid_digest(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def _artifact_drift(
+    old: dict[str, Any], new: dict[str, Any], result: EnvironmentDiff
+) -> None:
+    left, right = old.get("lockfiles"), new.get("lockfiles")
+    for name in LOCKFILES:
+        if (
+            not isinstance(left, dict)
+            or not isinstance(right, dict)
+            or name not in left
+            or name not in right
+            or (left[name] is not None and not valid_digest(left[name]))
+            or (right[name] is not None and not valid_digest(right[name]))
+        ):
+            result.unavailable_lockfiles.append(name)
+            continue
+        if left[name] != right[name]:
+            result.lockfiles.append(_artifact_change(name, left[name], right[name]))
+    if result.unavailable_lockfiles:
+        result.notes.append(
+            "Lockfile comparison unavailable for unobserved files: "
+            + ", ".join(result.unavailable_lockfiles)
+        )
+    a, b = old.get("containers"), new.get("containers")
+    if not all(
+        isinstance(value, dict)
+        and all(
+            isinstance(name, str)
+            and name
+            and redact_text(name) != REDACTED
+            and isinstance(image, str)
+            and image
+            for name, image in value.items()
+        )
+        for value in (a, b)
+    ):
+        result.notes.append("Docker comparison unavailable for an endpoint.")
+        return
+    result.containers_available = True
+    for name in sorted(a.keys() | b.keys()):
+        before, after = a.get(name), b.get(name)
+        if any(
+            value is not None and redact_text(value) == REDACTED
+            for value in (before, after)
+        ):
+            result.notes.append(
+                f"Docker image comparison redacted: {redact_text(name)}"
+            )
+            continue
+        if before != after:
+            result.containers.append(_artifact_change(name, before, after))
+
+
 def _environment(
     db: sqlite3.Connection, start: sqlite3.Row, end: sqlite3.Row
 ) -> EnvironmentDiff:
@@ -306,6 +382,7 @@ def _environment(
                     after=redact_text(str(b_versions[name])),
                 )
             )
+    _artifact_drift(old, new, result)
     return result
 
 

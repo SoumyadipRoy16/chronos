@@ -128,9 +128,11 @@ def test_hook_cli_and_syntax(tmp_path: Path) -> None:
     result = runner.invoke(app, ["hook", "bash"])
     assert result.exit_code == 0
     assert result.output.startswith("# Chronos")
+    assert "export CHRONOS_SHELL_HOOK=bash" in result.output
+    assert "export CHRONOS_SHELL_HOOK=zsh" in render_hook("zsh")
     assert "__WORKER__" not in result.output
     assert "-m chronos.collectors.hook_collector" in result.output
-    assert runner.invoke(app, ["hook", "fish"]).exit_code != 0
+    assert runner.invoke(app, ["hook", "fish"]).exit_code == 0
     subprocess.run(["bash", "-n"], input=result.output, text=True, check=True)
     assert not (tmp_path / ".bashrc").exists()
 
@@ -251,7 +253,7 @@ def test_schema_upgrade_preserves_existing_events(tmp_path: Path) -> None:
         )
     initialize_database(database)
     with connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
         assert db.execute("SELECT command FROM shell_events").fetchone()[0] == "pytest"
 
 
@@ -311,3 +313,184 @@ def test_background_writer_does_not_block_prompt(tmp_path: Path) -> None:
     finally:
         release.touch()
     assert "done" in result.stdout
+
+
+@pytest.fixture
+def fish_binary() -> str:
+    import shutil
+
+    executable = shutil.which("fish") or os.environ.get("CHRONOS_TEST_FISH")
+    if not executable:
+        pytest.skip(
+            "Fish is not installed; set CHRONOS_TEST_FISH to test a local binary"
+        )
+    return executable
+
+
+def run_fish_terminal(
+    executable: str,
+    commands: str,
+    cwd: Path,
+    expected: set[str],
+) -> tuple[str, list[sqlite3.Row]]:
+    """Fish emits interactive execution events only when reading a terminal."""
+    import fcntl
+    import pty
+    import select
+    import termios
+
+    master, slave = pty.openpty()
+    settings = termios.tcgetattr(slave)
+    settings[3] &= ~termios.ECHO
+    termios.tcsetattr(slave, termios.TCSANOW, settings)
+    database = cwd / "db"
+
+    def claim_terminal() -> None:
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+    process = subprocess.Popen(
+        [executable, "--no-config", "-i"],
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        start_new_session=True,
+        preexec_fn=claim_terminal,
+        cwd=cwd,
+        env={
+            **os.environ,
+            "HOME": str(cwd),
+            "TERM": "dumb",
+            "XDG_CONFIG_HOME": str(cwd / "config"),
+            "XDG_DATA_HOME": str(cwd / "data"),
+            "CHRONOS_DB_PATH": str(database),
+        },
+    )
+    os.close(slave)
+    output = bytearray()
+    rows: list[sqlite3.Row] = []
+    try:
+        os.write(master, commands.encode())
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if select.select([master], [], [], 0.05)[0]:
+                try:
+                    output.extend(os.read(master, 65536))
+                except OSError:
+                    break
+            if database.exists():
+                try:
+                    with connect(database) as db:
+                        rows = db.execute("SELECT * FROM shell_events").fetchall()
+                    if expected <= {row["command"] for row in rows}:
+                        break
+                except sqlite3.Error:
+                    pass
+        os.write(master, b"exit\n")
+        process.wait(timeout=5)
+        while select.select([master], [], [], 0)[0]:
+            try:
+                chunk = os.read(master, 65536)
+                if not chunk:
+                    break
+                output.extend(chunk)
+            except OSError:
+                break
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+        os.close(master)
+    text = output.decode(errors="replace")
+    assert expected <= {row["command"] for row in rows}, text
+    return text, rows
+
+
+@pytest.mark.parametrize("other_handler", [False, True])
+def test_real_fish_hook_status_redaction_and_idempotence(
+    tmp_path: Path,
+    fish_binary: str,
+    other_handler: bool,
+) -> None:
+    script = tmp_path / "hook.fish"
+    script.write_text(render_hook("fish"))
+    subprocess.run([fish_binary, "--no-config", "-n", str(script)], check=True)
+    setup = (
+        "function existing_handler --on-event fish_postexec; true; end\n"
+        if other_handler
+        else ""
+    )
+    stdout, rows = run_fish_terminal(
+        fish_binary,
+        setup + f"source '{script}'\nsource '{script}'\n"
+        "false\nprintf 'STATUS:%s\\n' $status\n"
+        "printf 'HOOK:%s\\n' $CHRONOS_SHELL_HOOK\n"
+        "echo API_KEY=synthetic-fish-value >/dev/null\nsleep 0.1\ntrue\n",
+        tmp_path,
+        {"false", "true", "sleep 0.1", REDACTED},
+    )
+    assert "STATUS:1" in stdout, stdout
+    assert "HOOK:fish" in stdout
+    failures = [row for row in rows if row["command"] == "false"]
+    assert len(failures) == 1
+    assert failures[0]["exit_code"] == 1
+    assert failures[0]["cwd"] == str(tmp_path)
+    sleep = next(row for row in rows if row["command"] == "sleep 0.1")
+    assert sleep["duration_ms"] >= 90
+    assert all("synthetic-fish-value" not in row["command"] for row in rows)
+
+
+def test_fish_worker_never_blocks_prompt_with_large_payload(
+    tmp_path: Path,
+    fish_binary: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    from chronos.core import hooks
+
+    release = tmp_path / "release"
+    worker = tmp_path / "slow 'quoted' \\ worker"
+    worker.write_text(
+        f"#!{sys.executable}\nimport time\nfrom pathlib import Path\n"
+        f"while not Path({str(release)!r}).exists(): time.sleep(0.01)\n"
+    )
+    worker.chmod(0o755)
+    monkeypatch.setattr(hooks.sys, "executable", str(worker))
+    script = tmp_path / "slow.fish"
+    script.write_text(render_hook("fish"))
+    try:
+        result = subprocess.run(
+            [fish_binary, "--no-config", "-i"],
+            input=(
+                f"source '{script}'\n"
+                "begin; _chronos_fish_preexec (string repeat -n 200000 x); "
+                "_chronos_fish_postexec; _chronos_fish_preexec true; "
+                "_chronos_fish_postexec; printf 'DONE\\n'; "
+                f"touch '{release}'; end\nexit\n"
+            ),
+            env={**os.environ, "HOME": str(tmp_path), "TERM": "dumb"},
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+    finally:
+        release.touch()
+    assert "DONE" in result.stdout, result.stderr
+    assert "Unknown command" not in result.stderr
+
+
+def test_noninteractive_fish_source_is_noop(tmp_path: Path, fish_binary: str) -> None:
+    script = tmp_path / "hook.fish"
+    script.write_text(render_hook("fish"))
+    result = subprocess.run(
+        [
+            fish_binary,
+            "--no-config",
+            "-c",
+            f"source '{script}'; functions -q _chronos_fish_postexec",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 1

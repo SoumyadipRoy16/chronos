@@ -76,6 +76,16 @@ def render_diff(result: TimelineDiff, console: Console) -> None:
             Text(version.before or "Unknown"),
             Text(version.after or "Unknown"),
         )
+    for label, changes in (
+        ("SHA-256", result.environment.lockfiles),
+        ("Docker image", result.environment.containers),
+    ):
+        for change in changes:
+            drift.add_row(
+                Text(f"{label}: {change.name} ({change.kind})"),
+                Text(change.before if change.before is not None else "Absent"),
+                Text(change.after if change.after is not None else "Absent"),
+            )
     for key in result.environment.env_keys_added:
         drift.add_row(Text(f"Env key: {key}"), "Absent", "Present")
     for key in result.environment.env_keys_removed:

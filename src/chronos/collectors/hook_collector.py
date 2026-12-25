@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from chronos.security.redactor import redact_text
-from chronos.storage.db import connect, initialize_database
+from chronos.storage.db import connect, event_is_expired, initialize_database
 
 MAX_PAYLOAD = 1024 * 1024
 
@@ -83,6 +83,8 @@ def record_event(event: HookEvent, *, db_path: Path | None = None) -> int | None
     identity = hashlib.sha256(event.identity.encode()).hexdigest()
     with connect(database) as db:
         db.execute("BEGIN IMMEDIATE")
+        if event_is_expired(db, datetime.fromtimestamp(event.started, UTC).isoformat()):
+            return None
         if db.execute(
             "SELECT 1 FROM hook_events WHERE identity=?", (identity,)
         ).fetchone():

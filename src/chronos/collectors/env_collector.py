@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.metadata
 import json
 import os
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -14,6 +16,98 @@ from pathlib import Path
 from typing import Any
 
 import psutil
+
+from chronos.security.redactor import REDACTED, redact_text
+
+LOCKFILES = (
+    "uv.lock",
+    "package-lock.json",
+    "poetry.lock",
+    "Cargo.lock",
+    "Dockerfile",
+    "docker-compose.yml",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "compose.yaml",
+)
+MAX_LOCKFILE_BYTES = 32 * 1024 * 1024
+DOCKER_TIMEOUT = 3
+
+
+def collect_lockfiles(path: Path) -> dict[str, str | None]:
+    """Hash allowlisted root files; None means absent, omitted means unobserved."""
+    result: dict[str, str | None] = {}
+    for name in LOCKFILES:
+        try:
+            # Nonblocking open avoids hanging on FIFOs; never follow a symlink.
+            fd = os.open(path / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                before = os.fstat(stream.fileno())
+                if (
+                    not stat.S_ISREG(before.st_mode)
+                    or before.st_size > MAX_LOCKFILE_BYTES
+                ):
+                    continue
+                digest = hashlib.sha256()
+                size = 0
+                while chunk := stream.read(65536):
+                    size += len(chunk)
+                    if size > MAX_LOCKFILE_BYTES:
+                        break
+                    digest.update(chunk)
+                after = os.fstat(stream.fileno())
+                if (
+                    size <= MAX_LOCKFILE_BYTES
+                    and size == before.st_size
+                    and (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                    == (after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                ):
+                    result[name] = digest.hexdigest()
+        except FileNotFoundError:
+            result[name] = None
+        except OSError:
+            # Permission errors, symlinks and special files are unknown, not absent.
+            pass
+    return result
+
+
+def collect_containers(path: Path) -> dict[str, str] | None:
+    """Observe only running container names/images. None is unavailable, {} is empty."""
+    if os.environ.get("CHRONOS_COLLECT_DOCKER", "1") == "0":
+        return None
+    docker = shutil.which("docker")
+    if not docker:
+        return None
+    try:
+        result = subprocess.run(
+            [docker, "ps", "--format", "{{json .Names}}\t{{json .Image}}"],
+            cwd=path,
+            capture_output=True,
+            text=True,
+            timeout=DOCKER_TIMEOUT,
+            check=False,
+        )
+        if result.returncode:
+            return None
+        containers: dict[str, str] = {}
+        for line in result.stdout.splitlines():
+            name_json, image_json = line.split("\t")
+            name, image = json.loads(name_json), json.loads(image_json)
+            if (
+                not isinstance(name, str)
+                or not name
+                or not isinstance(image, str)
+                or not image
+            ):
+                return None
+            safe_name = redact_text(name)
+            # Redacted identities cannot be matched reliably across observations.
+            if safe_name == REDACTED or safe_name in containers:
+                return None
+            containers[safe_name] = redact_text(image)
+        return dict(sorted(containers.items()))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
 
 
 @dataclass(frozen=True)
@@ -96,6 +190,13 @@ def collect_environment(path: Path) -> EnvironmentState:
         )
     except (psutil.Error, OSError):
         unavailable.append("ports")
+    lockfiles = collect_lockfiles(path)
+    unavailable.extend(
+        f"lockfile:{name}" for name in LOCKFILES if name not in lockfiles
+    )
+    containers = collect_containers(path)
+    if containers is None:
+        unavailable.append("docker")
     return EnvironmentState(
         {
             "os": {
@@ -106,6 +207,8 @@ def collect_environment(path: Path) -> EnvironmentState:
             "versions": versions,
             "env_keys": sorted(os.environ),
             "listening_ports": ports,
+            "lockfiles": lockfiles,
+            "containers": containers,
             "unavailable": sorted(set(unavailable)),
         },
         packages,

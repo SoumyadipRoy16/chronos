@@ -327,3 +327,39 @@ def test_corrupt_database_shows_recoverable_error(tmp_path: Path) -> None:
             assert "Unable to read" in text(app, "#note")
 
     asyncio.run(scenario())
+
+
+def test_env_drift_tab_shows_lockfiles_and_containers(
+    timeline: tuple[Path, Path],
+) -> None:
+    database, repo = timeline
+    with connect(database) as db:
+        for index in (1, 2):
+            row = db.execute(
+                "SELECT env_fingerprint_json FROM snapshots WHERE id=?", (index,)
+            ).fetchone()
+            fingerprint = json.loads(row[0])
+            fingerprint["lockfiles"] = {"uv.lock": str(index) * 64}
+            fingerprint["containers"] = {"web": f"nginx:{index}"}
+            db.execute(
+                "UPDATE snapshots SET env_fingerprint_json=? WHERE id=?",
+                (json.dumps(fingerprint), index),
+            )
+
+    async def scenario() -> None:
+        app = ChronosApp(db_path=database, repo=repo)
+        async with app.run_test(size=(140, 40)) as pilot:
+            await settle(app, pilot)
+            await pilot.click("#--content-tab-env")
+            assert app.query_one("#inspector", TabbedContent).active == "env"
+            rendered = text(app, "#env-content")
+            assert "SHA-256: uv.lock" in rendered
+            assert "1" * 64 in rendered and "2" * 64 in rendered
+            assert "Docker image: web: nginx:1 → nginx:2 (changed)" in rendered
+            app.query_one("#timeline", ListView).focus()
+            await pilot.press("home")
+            await settle(app, pilot)
+            assert "web: nginx:1" in text(app, "#env-content")
+            assert "nginx:2" not in text(app, "#env-content")
+
+    asyncio.run(scenario())

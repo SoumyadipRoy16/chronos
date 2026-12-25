@@ -306,7 +306,7 @@ def test_migration(tmp_path: Path) -> None:
         )
     initialize_database(database)
     with connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
         assert db.execute("SELECT command FROM shell_events").fetchone()[0] == "pytest"
         assert db.execute("SELECT count(*) FROM history_sources").fetchone()[0] == 0
 

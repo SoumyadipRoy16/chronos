@@ -48,7 +48,7 @@ dev = ["pytest>=8", "ruff>=0.6"]
 packages = ["src/chronos"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/tests", "/scripts", "/pyproject.toml", "/uv.lock", "/README.md", "/CONTRIBUTING.md", "/AGENTS.md", "/LICENSE"]
+include = ["/docs", "/src", "/tests", "/scripts", "/pyproject.toml", "/uv.lock", "/README.md", "/CONTRIBUTING.md", "/AGENTS.md", "/LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
