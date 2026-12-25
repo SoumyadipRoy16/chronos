@@ -424,8 +424,8 @@ wheels = [
 ]
 
 [[package]]
-name = "chronos-cli"
-version = "0.2.1"
+name = "chronos-agentic-cli"
+version = "0.2.2"
 source = { editable = "." }
 dependencies = [
     { name = "gitpython" },

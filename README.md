@@ -37,7 +37,7 @@ AI uses Ollama by default; cloud providers require explicit selection or opt-in
 fallback. Secret patterns are redacted before storage. See the
 [privacy details](#privacy-and-execution-boundaries) for the boundaries.
 
-> **Early release · v0.2.1** — Install from this repository. Historical comparisons
+> **Early release · v0.2.2** — Install from this repository. Historical comparisons
 > need recorded snapshots; Chronos cannot recover state from before collection began.
 
 ## Explore the guide
@@ -57,6 +57,8 @@ fallback. Secret patterns are redacted before storage. See the
   as unavailable. Python packages describe the interpreter running Chronos.
 
 ## Installation
+
+The PyPI distribution is `chronos-agentic-cli`; the terminal command is `chronos`.
 
 Clone the repository first:
 
@@ -685,7 +687,7 @@ Before the first release, configure the PyPI project/pending publisher for:
 
 | Setting | Value |
 | --- | --- |
-| Project | `chronos-cli` (must be available or controlled by you) |
+| Project | `chronos-agentic-cli` (must be available or controlled by you) |
 | GitHub owner | `SoumyadipRoy16` |
 | Repository | `chronos` |
 | Workflow | `release.yml` |
@@ -700,8 +702,8 @@ Once a release from **this repository** has been published and verified, install
 can use the index package:
 
 ```sh
-uvx --from chronos-cli chronos --help
-pipx install chronos-cli
+uvx --from chronos-agentic-cli chronos --help
+pipx install chronos-agentic-cli
 ```
 
 Until then, use the checkout-based installation above. For a one-off run directly

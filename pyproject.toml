@@ -3,8 +3,8 @@ requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [project]
-name = "chronos-cli"
-version = "0.2.1"
+name = "chronos-agentic-cli"
+version = "0.2.2"
 description = "Local-first Git, shell, and environment archaeology"
 readme = "README.md"
 requires-python = ">=3.11"

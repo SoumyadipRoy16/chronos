@@ -18,7 +18,7 @@ import chronos
 
 
 def main() -> None:
-    package = distribution("chronos-cli")
+    package = distribution("chronos-agentic-cli")
     installed_module = Path(package.locate_file("chronos/__init__.py")).resolve()
     assert installed_module.is_file(), "Install the wheel, not an editable checkout"
     assert Path(chronos.__file__).resolve() == installed_module
@@ -173,7 +173,9 @@ def main() -> None:
             assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert "0 new" in run(*ingest)
 
-    print(f"Installed chronos-cli {package.version}: package smoke test passed.")
+    print(
+        f"Installed chronos-agentic-cli {package.version}: package smoke test passed."
+    )
 
 
 if __name__ == "__main__":
