@@ -17,6 +17,7 @@ from chronos.collectors.shell_collector import (
     default_history_path,
     ingest_history,
 )
+from chronos.core.branding import render_banner
 from chronos.core.diff_view import render_diff
 from chronos.core.differ import compare_timeline
 from chronos.core.setup import initialize
@@ -39,7 +40,9 @@ def init() -> None:
     except (OSError, sqlite3.Error, ValueError) as exc:
         Console(stderr=True).print(f"Initialization failed: {exc}", markup=False)
         raise typer.Exit(code=1) from exc
-    Console().print(
+    console = Console()
+    render_banner(console)
+    console.print(
         f"Chronos initialized.\nDatabase: {db_path}\nConfig: {config_path}",
         markup=False,
     )

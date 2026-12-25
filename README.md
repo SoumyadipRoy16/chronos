@@ -37,7 +37,7 @@ AI uses Ollama by default; cloud providers require explicit selection or opt-in
 fallback. Secret patterns are redacted before storage. See the
 [privacy details](#privacy-and-execution-boundaries) for the boundaries.
 
-> **Early release · v0.3.0** — Available as `chronos-agentic-cli` on PyPI. Historical comparisons
+> **Early release · v0.3.1** — Available as `chronos-agentic-cli` on PyPI. Historical comparisons
 > need recorded snapshots; Chronos cannot recover state from before collection began.
 
 ## Explore the guide
@@ -65,20 +65,28 @@ The PyPI distribution is `chronos-agentic-cli`; the terminal command is `chronos
 Install the release as an isolated command-line tool with uv or pipx:
 
 ```sh
-uv tool install --python 3.11 'chronos-agentic-cli==0.3.0'
+uv tool install --python 3.11 'chronos-agentic-cli==0.3.1'
 # Or:
-pipx install --python python3.11 'chronos-agentic-cli==0.3.0'
+pipx install --python python3.11 'chronos-agentic-cli==0.3.1'
 ```
 
 Run without a persistent installation:
 
 ```sh
-uvx --from chronos-agentic-cli==0.3.0 chronos --help
+uvx --from chronos-agentic-cli==0.3.1 chronos --help
 ```
 
-For an existing installation, use `uv tool upgrade chronos-agentic-cli` or
-`pipx upgrade chronos-agentic-cli`. Run `chronos init` to migrate an existing database
-to schema 5 while preserving recorded evidence and pins. See [release notes](CHANGELOG.md).
+To replace an older version pin, reinstall the selected release:
+
+```sh
+uv tool install --force 'chronos-agentic-cli==0.3.1'
+# Or, if you use pipx:
+pipx install --force 'chronos-agentic-cli==0.3.1'
+chronos init
+```
+
+Running `chronos init` also migrates an existing database to schema 5 while preserving
+recorded evidence and pins. See [release notes](CHANGELOG.md).
 
 Ensure the tool executable directory is on your PATH (`uv tool update-shell` or
 `pipx ensurepath` can configure it), then open a new shell and run `chronos --help`.
@@ -109,6 +117,9 @@ chronos snapshot --repo .
 chronos diff --from 1 --to 2
 chronos tui --repo .
 ```
+
+`chronos init` displays the centered CHRONOS banner after successful initialization.
+Narrow terminals and encodings without block characters use a compact text label.
 
 Use the snapshot IDs printed by `snapshot`; IDs `1` and `2` illustrate a new
 database. Historical comparisons require snapshots to have been collected.

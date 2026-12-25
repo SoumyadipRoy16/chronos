@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 — 2026-12-25
+
+- Show the README’s CHRONOS lettering in the terminal after successful `chronos init`.
+- Center the cyan banner without a background and use a compact ASCII label for
+  narrow terminals or encodings that cannot display the block characters.
+- Preserve initialization messages, error handling, and all other command output.
+
 ## 0.3.0 — 2026-12-25
 
 ### Added

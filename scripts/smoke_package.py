@@ -83,7 +83,8 @@ def main() -> None:
         assert not database.exists()
         assert not (home / ".bashrc").exists()
         assert "ChronosPromptRecorder" in run(str(executable), "hook", "powershell")
-        run(str(executable), "init")
+        initialization = run(str(executable), "init")
+        assert "██████╗" in initialization or "CHRONOS" in initialization
         assert (home / ".chronos/config.toml").is_file()
         history = root / "history"
         history.write_text("pytest -q\nTOKEN=package-private-value echo redacted\n")
