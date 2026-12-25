@@ -6,6 +6,13 @@
   <img src="https://raw.githubusercontent.com/SoumyadipRoy16/chronos/main/docs/assets/chronos-banner.svg" alt="CHRONOS" width="800">
 </p>
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/SoumyadipRoy16/chronos/main/docs/assets/chronos-demo.gif" alt="15-second staged terminal demo: pytest fails after an HTTPX upgrade; Chronos identifies the package bump and commit, followed by the Git patch." width="800">
+</p>
+
+<sub>15-second staged demo · real pytest/Git/Chronos tools · scripted LLM response revealed after 3 seconds of edited playback, not a latency benchmark.<br>
+[Transcript & reproduction](scripts/demo/README.md) · [Asciinema recording](docs/assets/chronos-demo.cast)</sub>
+
 <p align="center"><code>$ chronos ask "What changed?"</code></p>
 
 [![CI](https://github.com/SoumyadipRoy16/chronos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SoumyadipRoy16/chronos/actions/workflows/ci.yml)
