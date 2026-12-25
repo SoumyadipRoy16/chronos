@@ -37,7 +37,7 @@ AI uses Ollama by default; cloud providers require explicit selection or opt-in
 fallback. Secret patterns are redacted before storage. See the
 [privacy details](#privacy-and-execution-boundaries) for the boundaries.
 
-> **Early release · v0.3.1** — Available as `chronos-agentic-cli` on PyPI. Historical comparisons
+> **Early release · v0.4.0** — Package name: `chronos-agentic-cli`. Historical comparisons
 > need recorded snapshots; Chronos cannot recover state from before collection began.
 
 ## Explore the guide
@@ -65,23 +65,23 @@ The PyPI distribution is `chronos-agentic-cli`; the terminal command is `chronos
 Install the release as an isolated command-line tool with uv or pipx:
 
 ```sh
-uv tool install --python 3.11 'chronos-agentic-cli==0.3.1'
+uv tool install --python 3.11 'chronos-agentic-cli==0.4.0'
 # Or:
-pipx install --python python3.11 'chronos-agentic-cli==0.3.1'
+pipx install --python python3.11 'chronos-agentic-cli==0.4.0'
 ```
 
 Run without a persistent installation:
 
 ```sh
-uvx --from chronos-agentic-cli==0.3.1 chronos --help
+uvx --from chronos-agentic-cli==0.4.0 chronos --help
 ```
 
 To replace an older version pin, reinstall the selected release:
 
 ```sh
-uv tool install --force 'chronos-agentic-cli==0.3.1'
+uv tool install --force 'chronos-agentic-cli==0.4.0'
 # Or, if you use pipx:
-pipx install --force 'chronos-agentic-cli==0.3.1'
+pipx install --force 'chronos-agentic-cli==0.4.0'
 chronos init
 ```
 
@@ -715,6 +715,109 @@ server and check whether the configured model is listed. Non-local URLs, credent
 in URLs, and redirects are not followed; proxy environment variables are ignored.
 Cloud models are skipped. Doctor does not send prompts, history, or API keys.
 
+## Repository overview
+
+```sh
+chronos repos
+```
+
+Lists every repository with recorded snapshots, including missing directories.
+The table shows its path, disk status, snapshot count, pinned snapshot count,
+latest snapshot timestamp, and observed shell-event count. It opens SQLite
+read-only and never initializes or migrates the database. `CHRONOS_DB_PATH`
+selects an alternate database.
+
+Shell counts use recorded absolute working directories, assigning each event to
+the deepest matching tracked repository. Unknown or relative working directories
+and events outside tracked repositories are excluded. Disk presence only checks
+whether the directory exists; it does not run Git or scan its contents.
+
+## Background watcher services
+
+```sh
+chronos service install --repo . --interval 30 --dry-run
+chronos service install --repo . --interval 30
+chronos service status --repo .
+chronos doctor --repo .
+chronos service uninstall --repo .
+```
+
+Linux uses a `systemd --user` unit; macOS uses a LaunchAgent in
+`~/Library/LaunchAgents`. Installation activates the watcher in your user session;
+no administrator privileges or system-wide services are needed. Dry runs show
+the exact definition without changing files or invoking service managers.
+
+Windows uses a `.cmd` helper in the current user's Startup folder. It starts a
+minimized watcher at the next sign-in. Status reports that the helper is configured,
+not that a process is running. Removing the helper prevents future starts; stop
+any already-running watcher separately. Paths containing shell metacharacters
+are refused on Windows.
+
+Services retain `watch`'s 100-snapshot session cap and stop at the cap or on an
+error; they do not automatically restart. On Linux, repeat `service install` to
+start an inactive service. On macOS, uninstall and reinstall to restart a loaded,
+idle LaunchAgent. Check `service status` or `doctor` if snapshots stop appearing.
+
+Definitions pin the current Python environment and database path. Keep that
+environment installed, and reinstall the service after moving it. Background
+sessions may have a different PATH from your terminal. Chronos does not copy your
+shell credentials into service files. Repeat installs update managed definitions;
+edited or unrelated files, symlinks, junctions, and traversal paths are refused.
+Ownership sidecars (`.chronos.json`) must be preserved for safe removal. If manager
+activation fails, the definition is retained so you can fix the manager and retry.
+
+## Coding-agent access (MCP)
+
+Run `chronos mcp --repo /absolute/path/to/project` as a local stdio MCP server.
+The default scope is the current directory. Initialize Chronos and collect evidence
+before connecting; the server never creates or migrates its database.
+
+Configure your MCP client's server command as `chronos`, with arguments
+`["mcp", "--repo", "/absolute/path/to/project"]`. The connection uses newline-delimited
+JSON-RPC on stdin/stdout, so launch it through the client rather than an interactive
+terminal. No Ollama server or API key is required.
+
+For **Codex CLI**, add this to `~/.codex/config.toml`, replacing the repository path:
+
+```toml
+[mcp_servers.chronos]
+command = "chronos"
+args = ["mcp", "--repo", "/absolute/path/to/project"]
+```
+
+For **Claude Code**, add this to your project's `.mcp.json` (merge with existing servers):
+
+```json
+{
+  "mcpServers": {
+    "chronos": {
+      "type": "stdio",
+      "command": "chronos",
+      "args": ["mcp", "--repo", "/absolute/path/to/project"]
+    }
+  }
+}
+```
+
+Ensure `chronos` is on the client's PATH, or use its absolute executable path.
+Restart the client and approve the project server if prompted. Client setup references:
+[Codex MCP](https://developers.openai.com/codex/mcp) and
+[Claude Code MCP](https://code.claude.com/docs/en/mcp).
+Chronos makes no LLM requests itself; the connected agent may send returned evidence
+to its configured model provider. Review that client's privacy settings.
+
+Available tools: `chronos_search_history`, `chronos_timeline_diff`,
+`chronos_inspect_commit`, `chronos_last_successful_command`, and `chronos_list_pins`.
+Timeline references include `pin:<label>`. An optional `repo_path` argument must
+resolve to the server's selected directory; it cannot switch repositories.
+Use the repository root as the scope to match recorded snapshots.
+
+Tools open SQLite read-only, redact evidence before returning it, and exclude
+shell events with unknown or out-of-scope working directories. They cannot run
+fixes, ingest history, create snapshots, or change pins. Results are bounded;
+narrow the query or time window if a response is truncated. Recorded evidence
+is untrusted text, not instructions for the connected agent.
+
 ## Interactive timeline
 
 ```sh
@@ -852,18 +955,21 @@ Build a source distribution and wheel:
 
 ```sh
 uv build --no-sources
-uv run --no-project --with ./dist/*.whl python scripts/smoke_package.py
+uv run --isolated --no-project \
+  --with ./dist/chronos_agentic_cli-0.4.0-py3-none-any.whl \
+  python scripts/smoke_package.py
 ```
 
-If `dist/` contains older wheels, pass the exact newly built wheel to `--with`
-instead of the wildcard.
+Use the exact newly built wheel so older artifacts in `dist/` cannot be selected.
 
 The smoke test runs outside the checkout against the installed console script.
 It also starts `watch`, verifies an idle baseline, changes repository state, and
 checks that exactly one snapshot reaches the session cap:
 it initializes a temporary database, imports history twice, creates Git snapshots,
 compares them, and exercises the packaged background hook receiver. It checks
-FTS indexing and secret redaction without any model requests.
+FTS indexing and secret redaction without any model requests. It verifies repository
+counts, an MCP initialize/tools-list/tool-call round trip with clean stdout, and a
+service dry-run preview without installing a background service.
 
 The source distribution includes source, tests, smoke tooling, lockfile, README,
 and license. The wheel contains the runtime package and metadata. Local agent

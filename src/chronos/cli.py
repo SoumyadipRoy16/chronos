@@ -33,6 +33,63 @@ def main() -> None:
 
 
 @app.command()
+def repos() -> None:
+    """List recorded repositories and evidence counts without changing the database."""
+    from rich.table import Table
+    from rich.text import Text
+
+    from chronos.storage.db import list_repositories
+
+    try:
+        repositories = list_repositories()
+    except (OSError, ValueError, sqlite3.Error):
+        Console(stderr=True).print(
+            "Cannot read repositories. Check the database or run chronos init."
+        )
+        raise typer.Exit(code=1) from None
+    console = Console()
+    if not repositories:
+        console.print("No tracked repositories. Run chronos snapshot --repo <path>.")
+        return
+    table = Table(title="Tracked repositories", expand=True)
+    for name in (
+        "Repository",
+        "Disk",
+        "Snapshots",
+        "Pins",
+        "Latest snapshot",
+        "Shell events",
+    ):
+        table.add_column(name)
+    for repo in repositories:
+        table.add_row(
+            Text(repo.repo_path),
+            repo.disk_status,
+            str(repo.snapshots),
+            str(repo.pins),
+            Text(repo.latest_snapshot),
+            str(repo.shell_events),
+        )
+    console.print(table)
+
+
+@app.command()
+def mcp(
+    repo: Path | None = typer.Option(None, help="Repository scope (default: cwd)."),
+) -> None:
+    """Serve read-only investigation tools over MCP JSON-RPC stdio."""
+    from chronos.mcp.server import serve
+
+    try:
+        serve(repo)
+    except (OSError, ValueError):
+        Console(stderr=True).print("MCP server could not start.")
+        raise typer.Exit(code=1) from None
+    except (KeyboardInterrupt, EOFError):
+        return
+
+
+@app.command()
 def init() -> None:
     """Create the local database and default configuration."""
     try:
@@ -239,6 +296,54 @@ def tui(
     from chronos.tui.app import ChronosApp
 
     ChronosApp(repo=repo).run()
+
+
+_service_app = typer.Typer(help="Manage a user-level background watcher.")
+app.add_typer(_service_app, name="service")
+
+
+def _manage_service(repo: Path, interval: int, dry_run: bool, action: str) -> None:
+    from chronos.core.service import manage_service, plan_service
+
+    try:
+        result = manage_service(plan_service(repo, interval), action, dry_run=dry_run)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        Console(stderr=True).print(
+            "Service operation failed. Check paths, managed files "
+            "and user service manager."
+        )
+        raise typer.Exit(code=1) from None
+    Console().print(result, markup=False, highlight=False, soft_wrap=True)
+
+
+@_service_app.command("install")
+def service_install(
+    repo: Path = typer.Option(Path(".")),
+    interval: int = typer.Option(30, min=5, max=86400),
+    dry_run: bool = typer.Option(False),
+) -> None:
+    """Install and activate a watcher (Windows: configure next sign-in)."""
+    _manage_service(repo, interval, dry_run, "install")
+
+
+@_service_app.command("uninstall")
+def service_uninstall(
+    repo: Path = typer.Option(Path(".")),
+    interval: int = typer.Option(30, min=5, max=86400),
+    dry_run: bool = typer.Option(False),
+) -> None:
+    """Remove only Chronos-managed watcher service files."""
+    _manage_service(repo, interval, dry_run, "uninstall")
+
+
+@_service_app.command("status")
+def service_status(
+    repo: Path = typer.Option(Path(".")),
+    interval: int = typer.Option(30, min=5, max=86400),
+    dry_run: bool = typer.Option(False),
+) -> None:
+    """Inspect watcher status without changing files or service state."""
+    _manage_service(repo, interval, dry_run, "status")
 
 
 _git_hook_app = typer.Typer(

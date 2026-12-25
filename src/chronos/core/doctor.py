@@ -293,6 +293,35 @@ def check_ollama(*, timeout: float) -> Check:
         connection.close()
 
 
+def check_service(repo: Path, *, timeout: float = 2) -> Check:
+    from chronos.core.service import plan_service, service_status
+
+    try:
+        result = service_status(plan_service(repo), timeout=timeout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return Check(
+            "Watcher service",
+            "WARN",
+            "Service configuration cannot be inspected",
+            "Check paths and managed service files.",
+        )
+    status = (
+        "OK"
+        if result.state == "active"
+        else "SKIP"
+        if result.state == "not-installed"
+        else "WARN"
+    )
+    return Check(
+        "Watcher service",
+        status,
+        result.detail,
+        ""
+        if status in {"OK", "SKIP"}
+        else "Run chronos service status --repo <repository>.",
+    )
+
+
 def diagnose(repo: Path, *, timeout: float = 2) -> list[Check]:
     if not 0 < timeout <= 10:
         raise ValueError("Diagnostic timeout must be between 0 and 10 seconds")
@@ -308,6 +337,7 @@ def diagnose(repo: Path, *, timeout: float = 2) -> list[Check]:
         *check_database(get_db_path(), timeout=timeout),
         *check_shell_hooks(),
         *check_git_hooks(repo),
+        check_service(repo, timeout=timeout),
         check_ollama(timeout=timeout),
     ]
 

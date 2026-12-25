@@ -1,10 +1,11 @@
 """Verify a built wheel from an isolated environment, with no LLM requests.
 
-Run: uv run --no-project --with ./dist/*.whl python scripts/smoke_package.py
+Run with uv run --isolated --no-project --with <built-wheel> python this_script.py.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import sqlite3
@@ -16,6 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import chronos
+from chronos.storage.db import list_repositories
 
 
 def main() -> None:
@@ -76,6 +78,9 @@ def main() -> None:
             "pin",
             "unpin",
             "pins",
+            "repos",
+            "mcp",
+            "service",
         ):
             assert command in help_text
         preview = run(str(executable), "setup", "--shell", "bash", "--dry-run")
@@ -102,6 +107,58 @@ def main() -> None:
         assert "demo.py" in run(str(executable), "diff", "--from", "1", "--to", "2")
         run(str(executable), "pin", "1", "--label", "base")
         assert "base" in run(str(executable), "pins")
+        overview = run(str(executable), "repos")
+        assert "Tracked repositories" in overview and "Snapshots" in overview
+        repositories = list_repositories(database)
+        assert len(repositories) == 1
+        assert repositories[0].snapshots == 2 and repositories[0].pins == 1
+        assert repositories[0].disk_status == "present"
+        before = database.read_bytes()
+        messages = [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "package-smoke", "version": "1"},
+                },
+            },
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "chronos_list_pins", "arguments": {}},
+            },
+        ]
+        mcp = subprocess.run(
+            [str(executable), "mcp", "--repo", str(repo)],
+            input="".join(json.dumps(message) + "\n" for message in messages),
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        responses = [json.loads(line) for line in mcp.stdout.splitlines()]
+        assert [response["id"] for response in responses] == [1, 2, 3]
+        assert responses[0]["result"]["serverInfo"]["version"] == package.version
+        assert len(responses[1]["result"]["tools"]) == 5
+        assert responses[2]["result"]["isError"] is False
+        pin_data = json.loads(responses[2]["result"]["content"][0]["text"])
+        assert pin_data["data"]["pins"][0]["label"] == "base"
+        assert mcp.stderr == "" and database.read_bytes() == before
+        preview = run(
+            str(executable), "service", "install", "--repo", str(repo), "--dry-run"
+        )
+        assert "Would install" in preview
+        assert "No watcher service installed" in run(
+            str(executable), "service", "status"
+        )
         assert "demo.py" in run(
             str(executable), "diff", "--from", "pin:base", "--to", "2"
         )

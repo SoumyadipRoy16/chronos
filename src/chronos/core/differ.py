@@ -393,12 +393,14 @@ def compare_timeline(
     repo: Path | None = None,
     db_path: Path | None = None,
     now: datetime | None = None,
+    include_unknown_cwd: bool = True,
 ) -> TimelineDiff:
     """Compare recorded states and shell evidence in the interval (start, end].
 
     Naive timestamps are UTC. Hashes choose the latest snapshot recording that
     hash. Timestamp windows retain their requested times even when snapshots are
     older. Unknown-cwd shell events are included and explicitly marked unscoped.
+    Set include_unknown_cwd=False for strict, resolved-path repository scoping.
     """
     database = (db_path or get_db_path()).expanduser().resolve()
     if not database.is_file():
@@ -450,6 +452,12 @@ def compare_timeline(
             if not lower < timestamp <= upper:
                 continue
             cwd = row["cwd"]
+            if not include_unknown_cwd and (
+                not cwd
+                or not Path(cwd).is_absolute()
+                or not Path(cwd).resolve().is_relative_to(root)
+            ):
+                continue
             if cwd and (
                 not Path(cwd).is_absolute()
                 or not Path(os.path.abspath(cwd)).is_relative_to(root)

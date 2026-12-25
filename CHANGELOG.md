@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0 — 2026-12-25
+
+- Add `chronos repos`: read-only repository summaries with disk status, snapshot
+  and pin counts, latest snapshot time, and scoped shell-event counts.
+- Document Codex CLI and Claude Code MCP setup, watcher services, and repository
+  overviews; extend installed-wheel smoke checks for MCP, repos, and service previews.
+- Keep database schema version 5; no new migration is required.
+
+- Add user-level watcher service install/uninstall/status commands, dry-run
+  previews, and doctor integration for systemd, launchd, and Windows Startup helpers.
+
+- Add `chronos mcp --repo <path>` for read-only local investigation over JSON-RPC
+  stdio, with five tools, fixed repository scope, redacted responses, and no LLM calls.
+- Exclude unknown-cwd and symlink-escaped shell evidence from MCP investigations.
+
 ## 0.3.1 — 2026-12-25
 
 - Show the README’s CHRONOS lettering in the terminal after successful `chronos init`.

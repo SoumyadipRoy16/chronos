@@ -475,3 +475,79 @@ def list_pins(
 ) -> list[sqlite3.Row]:
     with _pin_connection(path) as db:
         return read_pins(db, repo)
+
+
+@dataclass(frozen=True)
+class RepositorySummary:
+    repo_path: str
+    disk_status: str
+    snapshots: int
+    pins: int
+    latest_snapshot: str
+    shell_events: int
+
+
+def list_repositories(path: str | Path | None = None) -> list[RepositorySummary]:
+    """Read recorded repositories without creating, migrating, or changing SQLite.
+
+    Events belong to the deepest recorded repository containing their lexical cwd.
+    Unknown/relative cwd values are unassigned; no shell commands are read.
+    """
+    with _pin_connection(path) as db:
+        db.execute("PRAGMA query_only=ON")
+        rows = db.execute(
+            "SELECT s.repo_path,COUNT(*) AS total,"
+            "(SELECT timestamp FROM snapshots latest "
+            "WHERE latest.repo_path=s.repo_path "
+            "ORDER BY julianday(timestamp) DESC,id DESC LIMIT 1) AS latest "
+            "FROM snapshots s GROUP BY s.repo_path ORDER BY s.repo_path"
+        ).fetchall()
+        pins: dict[str, int] = {}
+        for pin in read_pins(db):
+            pins[pin["repo_path"]] = pins.get(pin["repo_path"], 0) + 1
+        roots = sorted(
+            [
+                (row["repo_path"], Path(os.path.abspath(row["repo_path"])))
+                for row in rows
+                if Path(row["repo_path"]).is_absolute()
+            ],
+            key=lambda item: len(item[1].parts),
+            reverse=True,
+        )
+        events: dict[str, int] = {}
+        for event in db.execute(
+            "SELECT cwd,COUNT(*) AS total FROM shell_events GROUP BY cwd"
+        ):
+            cwd = Path(event["cwd"])
+            if not cwd.is_absolute():
+                continue
+            cwd = Path(os.path.abspath(cwd))
+            for name, root in roots:
+                if cwd.is_relative_to(root):
+                    events[name] = events.get(name, 0) + event["total"]
+                    break
+    summaries = []
+    for row in rows:
+        name = row["repo_path"]
+        location = Path(name)
+        status = "unknown"
+        if location.is_absolute() and redact_text(name) == name:
+            try:
+                status = "present" if location.is_dir() else "missing"
+            except OSError:
+                status = "unavailable"
+        summaries.append(
+            RepositorySummary(
+                repo_path=redact_text(
+                    "".join(
+                        c for c in name if not unicodedata.category(c).startswith("C")
+                    )
+                ),
+                disk_status=status,
+                snapshots=row["total"],
+                pins=pins.get(name, 0),
+                latest_snapshot=redact_text(row["latest"]),
+                shell_events=events.get(name, 0),
+            )
+        )
+    return summaries
