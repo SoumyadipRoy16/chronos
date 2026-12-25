@@ -16,7 +16,7 @@ from chronos.agent.tools import InvestigationTools
 from chronos.collectors.env_collector import LOCKFILES
 from chronos.core.differ import _stored_time, compare_timeline, valid_digest
 from chronos.security.redactor import redact_text
-from chronos.storage.db import SCHEMA_VERSION
+from chronos.storage.db import SCHEMA_VERSION, read_pins
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,8 @@ class TimelineEntry:
     snapshot_id: int | None
     event_id: int | None = None
     sha: str | None = None
+    pinned: bool = False
+    pin_label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,7 @@ def load_timeline(database: Path, repo: Path | None = None) -> TimelineData:
             ],
             key=lambda row: (_stored_time(row["timestamp"]), row["id"]),
         )
+        pins = {row["snapshot_id"]: row for row in read_pins(db, repo)}
         commits: dict[int, list[sqlite3.Row]] = {}
         for row in db.execute("SELECT * FROM git_commits ORDER BY id"):
             commits.setdefault(row["snapshot_id"], []).append(row)
@@ -72,15 +75,26 @@ def load_timeline(database: Path, repo: Path | None = None) -> TimelineData:
                 Path(row["repo_path"]) if Path(row["repo_path"]).is_absolute() else None
             )
             identifier = row["id"]
+            pin = pins.get(identifier)
+            pin_label = (
+                redact_text(pin["label"]) if pin is not None and pin["label"] else None
+            )
+            badge = (
+                (f" [pin:{pin_label}]" if pin_label else " [PINNED]")
+                if pin is not None
+                else ""
+            )
             entries.append(
                 TimelineEntry(
                     f"snapshot:{identifier}",
                     "snapshot",
                     timestamp,
                     f"Snapshot #{identifier} · "
-                    f"{redact_text(row['git_branch'] or 'detached')}",
+                    f"{redact_text(row['git_branch'] or 'detached')}{badge}",
                     path,
                     identifier,
+                    pinned=pin is not None,
+                    pin_label=pin_label,
                 )
             )
             for commit in commits.get(identifier, []):
@@ -173,6 +187,8 @@ def inspect_entry(database: Path, entry: TimelineEntry) -> tuple[str, str]:
         if current:
             fingerprint = json.loads(current["env_fingerprint_json"])
             env_text = f"Recorded environment · snapshot #{current['id']}\n"
+            if entry.pinned:
+                env_text = entry.label + "\n" + env_text
             if entry.kind == "commit":
                 env_text += (
                     "Observed with this snapshot, not necessarily at commit creation.\n"

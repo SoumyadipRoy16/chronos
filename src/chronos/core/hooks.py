@@ -175,8 +175,12 @@ set -gx CHRONOS_SHELL_HOOK fish
 
 
 def render_hook(shell: str) -> str:
+    if shell in {"powershell", "pwsh"}:
+        from chronos.core.powershell import render_powershell_hook
+
+        return render_powershell_hook()
     if shell not in {"bash", "zsh", "fish"}:
-        raise ValueError("Choose bash, zsh, or fish")
+        raise ValueError("Choose bash, zsh, fish, or powershell")
     executable = shlex.quote(sys.executable)
     if shell == "fish":
         executable = (

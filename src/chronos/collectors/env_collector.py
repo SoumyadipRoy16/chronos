@@ -20,6 +20,8 @@ import psutil
 from chronos.security.redactor import REDACTED, redact_text
 
 LOCKFILES = (
+    "pyproject.toml",
+    "package.json",
     "uv.lock",
     "package-lock.json",
     "poetry.lock",
@@ -34,10 +36,14 @@ MAX_LOCKFILE_BYTES = 32 * 1024 * 1024
 DOCKER_TIMEOUT = 3
 
 
-def collect_lockfiles(path: Path) -> dict[str, str | None]:
+def collect_lockfiles(
+    path: Path, *, names: tuple[str, ...] = LOCKFILES
+) -> dict[str, str | None]:
     """Hash allowlisted root files; None means absent, omitted means unobserved."""
     result: dict[str, str | None] = {}
-    for name in LOCKFILES:
+    for name in names:
+        if name not in LOCKFILES:
+            raise ValueError("Only allowlisted root manifests can be hashed")
         try:
             # Nonblocking open avoids hanging on FIFOs; never follow a symlink.
             fd = os.open(path / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)

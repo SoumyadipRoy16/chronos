@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from chronos.core.differ import _stored_time, _time_reference, compare_timeline
 from chronos.security.redactor import redact, redact_text
-from chronos.storage.db import SCHEMA_VERSION, get_db_path
+from chronos.storage.db import SCHEMA_VERSION, get_db_path, read_pins
 
 
 class Arguments(BaseModel):
@@ -56,7 +56,7 @@ _DESCRIPTIONS = {
         "(start_time, end_time] window. Times accept ISO-8601 and relative dates."
     ),
     "get_timeline_diff": (
-        "Compare recorded snapshots by ID, commit hash or time; includes code, "
+        "Compare snapshots by ID, pin:<label>, commit hash or time; includes code, "
         "shell evidence and environment drift."
     ),
     "inspect_git_commit": "Read a commit message and diff statistics by SHA.",
@@ -119,7 +119,10 @@ class InvestigationTools:
                 "ORDER BY julianday(timestamp) DESC,id DESC LIMIT 10",
                 (str(self.repo),),
             ).fetchall()
+            pins = read_pins(db, self.repo)
         return {
+            "pins": [redact(dict(row)) for row in pins[:100]],
+            "pins_truncated": len(pins) > 100,
             "now_utc": self.now.isoformat(),
             "repository": redact_text(str(self.repo)) if self.repo else None,
             "recent_snapshots": [redact(dict(row)) for row in rows],

@@ -10,6 +10,7 @@ import shlex
 import sqlite3
 import subprocess
 import sys
+import time
 from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -59,8 +60,10 @@ def main() -> None:
         help_text = run(str(executable), "--help")
         for command in (
             "init",
+            "setup",
             "ingest",
             "snapshot",
+            "watch",
             "diff",
             "ask",
             "hook",
@@ -70,8 +73,16 @@ def main() -> None:
             "bisect",
             "export",
             "prune",
+            "pin",
+            "unpin",
+            "pins",
         ):
             assert command in help_text
+        preview = run(str(executable), "setup", "--shell", "bash", "--dry-run")
+        assert "Dry run: no files changed." in preview
+        assert not database.exists()
+        assert not (home / ".bashrc").exists()
+        assert "ChronosPromptRecorder" in run(str(executable), "hook", "powershell")
         run(str(executable), "init")
         assert (home / ".chronos/config.toml").is_file()
         history = root / "history"
@@ -88,7 +99,14 @@ def main() -> None:
             git("commit", "--quiet", "-m", f"Revision {index}")
             assert f"snapshot {index}" in run(str(executable), "snapshot")
         assert "demo.py" in run(str(executable), "diff", "--from", "1", "--to", "2")
-        report = run(str(executable), "export", "--from", "1", "--to", "2")
+        run(str(executable), "pin", "1", "--label", "base")
+        assert "base" in run(str(executable), "pins")
+        assert "demo.py" in run(
+            str(executable), "diff", "--from", "pin:base", "--to", "2"
+        )
+        report = run(str(executable), "export", "--from", "pin:base", "--to", "2")
+        run(str(executable), "unpin", "base")
+        assert "No pinned snapshots" in run(str(executable), "pins")
         assert report.startswith("# Chronos incident summary")
         assert "package-private-value" not in report
         test_command = shlex.join(
@@ -172,6 +190,36 @@ def main() -> None:
             assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 2
             assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert "0 new" in run(*ingest)
+
+        # Exercise the installed CLI: baseline is idle, one Git drift reaches cap.
+        watch_log = root / "watch.log"
+        with watch_log.open("w") as output:
+            process = subprocess.Popen(
+                [str(executable), "watch", "--interval", "5", "--max-snapshots", "1"],
+                cwd=repo,
+                env=env,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                deadline = time.monotonic() + 30
+                while "Baseline observed" not in watch_log.read_text():
+                    assert process.poll() is None, watch_log.read_text()
+                    assert time.monotonic() < deadline, "Watcher did not become ready"
+                    time.sleep(0.05)
+                with sqlite3.connect(database) as db:
+                    assert (
+                        db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 2
+                    )
+                (repo / "watch-change.txt").write_text("new untracked file\n")
+                assert process.wait(timeout=90) == 0, watch_log.read_text()
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=10)
+        assert "1 snapshots recorded" in watch_log.read_text()
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 3
 
     print(
         f"Installed chronos-agentic-cli {package.version}: package smoke test passed."

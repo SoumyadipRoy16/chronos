@@ -1,0 +1,41 @@
+# Changelog
+
+## 0.3.0 — 2026-12-25
+
+### Added
+
+- Snapshot pinning with `chronos pin`, `unpin`, and `pins`; repository-scoped labels,
+  redacted notes, `pin:<label>` references, prune protection, and TUI pin badges.
+- `chronos setup` with a complete preview, explicit confirmation, timestamped profile
+  backups, idempotent hook blocks, optional Git hooks, and a final health check.
+- PowerShell prompt hooks and idempotent PSReadLine history ingestion, including
+  multiline records and redaction before live transport and database storage.
+- `chronos watch` with drift-only snapshots, a minimum five-second interval,
+  a per-session snapshot cap, and clean SIGINT/SIGTERM shutdown.
+- Homebrew formula rendering and a manually triggered macOS workflow template
+  that resolves dependencies, builds/tests the formula, and uploads a review artifact.
+
+### Changed
+
+- Schema 5 adds pin labels and notes while preserving existing schema 4 pins.
+- Environment fingerprints include `pyproject.toml` and `package.json` digests.
+- Doctor reports PowerShell activation; profile and Git hook writers use portable locks.
+- README documents installation, setup, pinning, PowerShell, watching, and Homebrew tooling.
+- Package smoke coverage includes idle watching and a drift-triggered session limit.
+
+### Upgrading
+
+Install `chronos-agentic-cli==0.3.0` with uv or pipx, then run `chronos init` to
+migrate an existing database. The executable remains `chronos`. Existing hook
+profiles can be refreshed with `chronos setup`; review its preview before confirming.
+
+PowerShell live integration was tested on PowerShell 7 on Linux. The full CLI CI
+matrix covers Linux/macOS on Python 3.11–3.14. The Homebrew workflow is opt-in;
+this release does not publish or configure a Homebrew tap.
+
+## 0.2.2 — 2026-12-25
+
+- Published the project under its authorized PyPI name, `chronos-agentic-cli`.
+- Retained `chronos` as the CLI command and Python import package.
+- Included the collectors, diff engine, AI investigations, TUI, shell/Git hooks,
+  diagnostics, environment drift, isolated bisection, exports, and retention tooling.

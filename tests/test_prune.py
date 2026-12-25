@@ -56,7 +56,7 @@ def database(tmp_path: Path) -> Path:
                 "VALUES ('packages',?,?)",
                 (identifier, f"package{identifier}"),
             )
-        db.execute("INSERT INTO snapshot_pins VALUES (1)")
+        db.execute("INSERT INTO snapshot_pins(snapshot_id) VALUES (1)")
         for identifier, timestamp in (
             (1, "2020-01-01T00:00:00Z"),
             (2, "2026-12-23T19:00:00-05:00"),  # Exactly the one-day cutoff.
@@ -178,7 +178,7 @@ def test_schema_four_upgrade_preserves_existing_data(database: Path) -> None:
     initialize_database(database)
     initialize_database(database)
     with connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 6
         assert db.execute("SELECT count(*) FROM shell_events").fetchone()[0] == 4
         assert search(db, "command1")

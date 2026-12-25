@@ -8,14 +8,18 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import sqlite3
+import unicodedata
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+from chronos.security.redactor import redact_text
+
+SCHEMA_VERSION = 5
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS snapshot_pins (
@@ -126,9 +130,21 @@ def initialize_database(path: str | Path | None = None) -> Path:
                 f"Database schema {version} is newer than "
                 f"supported version {SCHEMA_VERSION}"
             )
-        connection.executescript(
-            f"BEGIN IMMEDIATE;\n{_SCHEMA}\nPRAGMA user_version = {SCHEMA_VERSION};"
+        connection.executescript(f"BEGIN IMMEDIATE;\n{_SCHEMA}")
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(snapshot_pins)")
+        }
+        if "label" not in columns:
+            connection.execute("ALTER TABLE snapshot_pins ADD COLUMN label TEXT")
+        if "note" not in columns:
+            connection.execute(
+                "ALTER TABLE snapshot_pins ADD COLUMN note TEXT NOT NULL DEFAULT ''"
+            )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS snapshot_pins_label ON snapshot_pins(label)"
         )
+        connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     return db_path
 
 
@@ -303,3 +319,159 @@ def prune_database(
                 )
     removed = [a - b for a, b in zip(before, after, strict=True)]
     return PruneResult(cutoff.isoformat(), *removed, invalid, vacuumed, warning)
+
+
+def validate_pin_label(label: str) -> str:
+    if not re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", label):
+        raise ValueError(
+            "Pin labels require 1–64 letters, digits, dots, underscores or hyphens"
+        )
+    if redact_text(label) != label:
+        raise ValueError("Pin labels must not contain secret-like text")
+    return label
+
+
+def _pin_note(note: str) -> str:
+    if len(note) > 4000:
+        raise ValueError("Pin notes must contain at most 4000 characters")
+    note = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", note)
+    note = "".join(
+        c for c in note if c in "\n\t" or not unicodedata.category(c).startswith("C")
+    )
+    return redact_text(note)
+
+
+@contextmanager
+def _pin_connection(
+    path: str | Path | None, *, write: bool = False
+) -> Iterator[sqlite3.Connection]:
+    database = (
+        (Path(path) if path is not None else get_db_path()).expanduser().resolve()
+    )
+    if not database.is_file():
+        raise ValueError("No Chronos database found; run chronos init first")
+    mode = "rw" if write else "ro"
+    with closing(
+        sqlite3.connect(database.as_uri() + f"?mode={mode}", uri=True, timeout=5)
+    ) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        with db:
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise ValueError("Database schema is newer than this Chronos version")
+            if write and version != SCHEMA_VERSION:
+                raise ValueError(
+                    "Pin changes require the current schema; run chronos init first"
+                )
+            yield db
+
+
+def read_pins(db: sqlite3.Connection, repo: Path | None = None) -> list[sqlite3.Row]:
+    """Read pin metadata in the caller's transaction, including legacy bare pins."""
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(snapshot_pins)")}
+    if not columns:
+        return []
+    metadata = (
+        "p.label,p.note" if {"label", "note"} <= columns else "NULL AS label,'' AS note"
+    )
+    query = (
+        f"SELECT p.snapshot_id,{metadata},s.repo_path,s.timestamp,s.git_commit "
+        "FROM snapshot_pins p JOIN snapshots s ON s.id=p.snapshot_id"
+    )
+    params: tuple[str, ...] = ()
+    if repo is not None:
+        query += " WHERE s.repo_path=?"
+        params = (str(repo.expanduser().resolve()),)
+    return db.execute(
+        query + " ORDER BY s.repo_path,label,p.snapshot_id", params
+    ).fetchall()
+
+
+def resolve_pin_id(db: sqlite3.Connection, label: str, repo: Path | None = None) -> int:
+    validate_pin_label(label)
+    matches = [row for row in read_pins(db, repo) if row["label"] == label]
+    if not matches:
+        raise ValueError("Unknown pin label in the selected repository")
+    if len(matches) != 1:
+        raise ValueError("Pin label is ambiguous; select a repository with --repo")
+    return matches[0]["snapshot_id"]
+
+
+def pin_snapshot(
+    snapshot_id: int,
+    *,
+    label: str | None = None,
+    note: str | None = None,
+    repo: Path | None = None,
+    path: str | Path | None = None,
+) -> int:
+    """Pin or update metadata. Omitted options preserve existing metadata.
+
+    BEGIN IMMEDIATE serializes the uniqueness check with all pin/prune writes.
+    Labels are case-sensitive and unique within the snapshot's recorded repo.
+    """
+    if (
+        not isinstance(snapshot_id, int)
+        or isinstance(snapshot_id, bool)
+        or snapshot_id < 1
+    ):
+        raise ValueError("Snapshot IDs must be positive integers")
+    if label is not None:
+        validate_pin_label(label)
+    safe_note = _pin_note(note) if note is not None else None
+    with _pin_connection(path, write=True) as db:
+        snapshot = db.execute(
+            "SELECT repo_path FROM snapshots WHERE id=?", (snapshot_id,)
+        ).fetchone()
+        if snapshot is None or (
+            repo is not None
+            and snapshot["repo_path"] != str(repo.expanduser().resolve())
+        ):
+            raise ValueError("Snapshot ID was not found in the selected repository")
+        pins = read_pins(db, Path(snapshot["repo_path"]))
+        existing = next((p for p in pins if p["snapshot_id"] == snapshot_id), None)
+        chosen = label if label is not None else existing["label"] if existing else None
+        if chosen is not None and any(
+            p["label"] == chosen and p["snapshot_id"] != snapshot_id for p in pins
+        ):
+            raise ValueError(
+                "Pin label already exists in this repository; unpin it first"
+            )
+        saved_note = (
+            safe_note if safe_note is not None else existing["note"] if existing else ""
+        )
+        db.execute(
+            "INSERT INTO snapshot_pins(snapshot_id,label,note) VALUES (?,?,?) "
+            "ON CONFLICT(snapshot_id) DO UPDATE SET "
+            "label=excluded.label,note=excluded.note",
+            (snapshot_id, chosen, _pin_note(saved_note)),
+        )
+    return snapshot_id
+
+
+def unpin_snapshot(
+    reference: str | int, *, repo: Path | None = None, path: str | Path | None = None
+) -> int:
+    """Remove only the pin; numeric labels can be addressed with pin:<label>."""
+    value = str(reference)
+    with _pin_connection(path, write=True) as db:
+        if value.isdecimal() or value.startswith("snapshot:"):
+            try:
+                identifier = int(value.removeprefix("snapshot:"))
+            except ValueError:
+                raise ValueError("Snapshot IDs must be positive integers") from None
+        else:
+            identifier = resolve_pin_id(db, value.removeprefix("pin:"), repo)
+        if not any(p["snapshot_id"] == identifier for p in read_pins(db, repo)):
+            raise ValueError("Snapshot is not pinned in the selected repository")
+        db.execute("DELETE FROM snapshot_pins WHERE snapshot_id=?", (identifier,))
+    return identifier
+
+
+def list_pins(
+    *, repo: Path | None = None, path: str | Path | None = None
+) -> list[sqlite3.Row]:
+    with _pin_connection(path) as db:
+        return read_pins(db, repo)

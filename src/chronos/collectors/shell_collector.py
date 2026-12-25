@@ -8,8 +8,10 @@ and truncation. Only complete newline-terminated records are consumed.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shlex
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,7 +21,7 @@ from typing import Literal
 from chronos.security.redactor import redact_text
 from chronos.storage.db import connect, event_is_expired, initialize_database
 
-Shell = Literal["bash", "zsh", "fish"]
+Shell = Literal["bash", "zsh", "fish", "powershell"]
 
 
 @dataclass(frozen=True)
@@ -64,10 +66,26 @@ def _plain_commands(lines: list[str]) -> list[ShellEvent]:
 
 def parse_history(text: str, shell: Shell) -> list[ShellEvent]:
     """Parse Bash timestamp blocks, Zsh extended history, or Fish history."""
-    if shell not in {"bash", "zsh", "fish"}:
+    if shell not in {"bash", "zsh", "fish", "powershell"}:
         raise ValueError(f"Unsupported shell: {shell}")
     if not text.endswith("\n"):
         text = text[: text.rfind("\n") + 1]
+    if shell == "powershell":
+        # PSReadLine encodes each embedded newline as backtick + newline.
+        # Join the WHOLE record before redaction, including here-strings.
+        pending: list[str] = []
+        events: list[ShellEvent] = []
+        for line in text.removeprefix("\ufeff").split("\n")[:-1]:
+            line = line.removesuffix("\r")
+            if line.endswith("`"):
+                pending.append(line[:-1])
+                continue
+            pending.append(line)
+            command = "\n".join(pending)
+            if command.strip():
+                events.append(ShellEvent(command))
+            pending = []
+        return events
     lines = text.splitlines()
     result: list[ShellEvent] = []
     if shell == "fish":
@@ -119,6 +137,14 @@ def parse_history(text: str, shell: Shell) -> list[ShellEvent]:
 
 
 def default_history_path(shell: Shell) -> Path:
+    if shell == "powershell":
+        if sys.platform == "win32":
+            base = Path(os.environ.get("APPDATA", str(Path.home() / "AppData/Roaming")))
+            return (
+                base / "Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
+            )
+        base = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share")))
+        return base / "powershell/PSReadLine/ConsoleHost_history.txt"
     return (
         Path.home()
         / {

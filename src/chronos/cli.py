@@ -46,13 +46,49 @@ def init() -> None:
 
 
 @app.command()
+def setup(
+    repo: Path | None = typer.Option(
+        None, help="Also offer Git hooks for this repository."
+    ),
+    dry_run: bool = typer.Option(
+        False, help="Preview without creating or changing files."
+    ),
+    yes: bool = typer.Option(
+        False, "--yes", help="Approve profile setup and requested Git hooks."
+    ),
+    shell: str | None = typer.Option(None, help="Override detected shell."),
+    profile: Path | None = typer.Option(
+        None, help="Override startup file (e.g. a host-specific $PROFILE)."
+    ),
+) -> None:
+    """Preview and install shell integration with backups and a health check."""
+    from chronos.core.setup_wizard import run_setup
+
+    try:
+        healthy = run_setup(
+            repo=repo, dry_run=dry_run, yes=yes, shell=shell, profile=profile
+        )
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        Console(stderr=True).print(
+            f"Setup failed: {redact_text(str(exc))}", markup=False
+        )
+        raise typer.Exit(code=1) from exc
+    if not healthy:
+        raise typer.Exit(code=1)
+
+
+@app.command()
 def ingest(
-    shell: str = typer.Option("bash", help="History format: bash, zsh, or fish."),
+    shell: str = typer.Option(
+        "bash", help="History format: bash, zsh, fish, or powershell."
+    ),
     history_file: Path | None = typer.Option(None, help="Override the history file."),
 ) -> None:
     """Ingest unseen shell history records with conservative secret redaction."""
-    if shell not in {"bash", "zsh", "fish"}:
-        raise typer.BadParameter("Choose bash, zsh, or fish", param_hint="--shell")
+    if shell not in {"bash", "zsh", "fish", "powershell"}:
+        raise typer.BadParameter(
+            "Choose bash, zsh, fish, or powershell", param_hint="--shell"
+        )
     selected = cast(Shell, shell)
     try:
         with Console().status("Ingesting shell history..."):
@@ -65,6 +101,40 @@ def ingest(
         )
         raise typer.Exit(code=1) from exc
     Console().print(f"Ingested {count} new shell events.")
+
+
+@app.command()
+def watch(
+    repo: Path = typer.Option(Path("."), help="Git working tree to watch."),
+    interval: float = typer.Option(
+        30, min=5, help="Seconds between checks (minimum 5)."
+    ),
+    max_snapshots: int = typer.Option(
+        100, min=1, help="Maximum new snapshots this session."
+    ),
+) -> None:
+    """Record snapshots only when Git or tracked root manifests change; Ctrl-C stops."""
+    from chronos.core.watcher import watch as watch_repository
+
+    console = Console()
+    try:
+        count = watch_repository(
+            repo,
+            interval=interval,
+            max_snapshots=max_snapshots,
+            on_ready=lambda: console.print(
+                "Baseline observed; waiting for drift. Ctrl-C to stop."
+            ),
+            on_snapshot=lambda snapshot_id: console.print(
+                f"Recorded snapshot {snapshot_id}."
+            ),
+        )
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        Console(stderr=True).print(
+            f"Watch failed: {redact_text(str(exc))}", markup=False
+        )
+        raise typer.Exit(code=1) from exc
+    console.print(f"Watch stopped: {count} snapshots recorded.")
 
 
 @app.command()
@@ -86,9 +156,11 @@ def snapshot(
 @app.command()
 def diff(
     from_ref: str = typer.Option(
-        ..., "--from", help="Snapshot ID, commit hash or time."
+        ..., "--from", help="Snapshot ID, pin:<label>, commit hash or time."
     ),
-    to_ref: str = typer.Option("now", "--to", help="Snapshot ID, commit hash or time."),
+    to_ref: str = typer.Option(
+        "now", "--to", help="Snapshot ID, pin:<label>, commit hash or time."
+    ),
     repo: Path | None = typer.Option(None, help="Select a recorded repository root."),
 ) -> None:
     """Compare code, shell activity and environment between recorded states."""
@@ -282,9 +354,11 @@ def bisect(
 @app.command("export")
 def export_command(
     from_ref: str = typer.Option(
-        ..., "--from", help="Starting snapshot, commit, or time."
+        ..., "--from", help="Starting snapshot, pin:<label>, commit, or time."
     ),
-    to_ref: str = typer.Option("now", "--to", help="Ending snapshot, commit, or time."),
+    to_ref: str = typer.Option(
+        "now", "--to", help="Ending snapshot, pin:<label>, commit, or time."
+    ),
     repo: Path | None = typer.Option(None, help="Select a recorded repository."),
     format: str = typer.Option("markdown", help="markdown or json."),
     output: Path | None = typer.Option(
@@ -350,3 +424,89 @@ def prune(
     if result.warning:
         Console(stderr=True).print(result.warning)
         raise typer.Exit(code=1)
+
+
+@app.command()
+def pin(
+    snapshot_id: int = typer.Argument(..., min=1),
+    label: str | None = typer.Option(None, help="Unique label within this repository."),
+    note: str | None = typer.Option(
+        None, help="Pin note; secrets are redacted before storage."
+    ),
+    repo: Path | None = typer.Option(
+        None, help="Restrict to this recorded repository root."
+    ),
+) -> None:
+    """Protect a snapshot from pruning, optionally giving it a label and note."""
+    from chronos.storage.db import pin_snapshot
+
+    try:
+        pin_snapshot(snapshot_id, label=label, note=note, repo=repo)
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        Console(stderr=True).print(f"Pin failed: {redact_text(str(exc))}", markup=False)
+        raise typer.Exit(code=1) from exc
+    Console().print(f"Pinned snapshot #{snapshot_id}.", markup=False)
+
+
+@app.command()
+def unpin(
+    snapshot_id_or_label: str = typer.Argument(...),
+    repo: Path | None = typer.Option(
+        None, help="Restrict to this recorded repository root."
+    ),
+) -> None:
+    """Remove a pin by snapshot ID or label, preserving the snapshot itself."""
+    from chronos.storage.db import unpin_snapshot
+
+    try:
+        identifier = unpin_snapshot(snapshot_id_or_label, repo=repo)
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        Console(stderr=True).print(
+            f"Unpin failed: {redact_text(str(exc))}", markup=False
+        )
+        raise typer.Exit(code=1) from exc
+    Console().print(
+        f"Unpinned snapshot #{identifier}; snapshot retained.", markup=False
+    )
+
+
+@app.command()
+def pins(
+    repo: Path | None = typer.Option(
+        None, help="Restrict to this recorded repository root."
+    ),
+) -> None:
+    """List pinned snapshots and their labels, dates, commits, and redacted notes."""
+    from rich.table import Table
+    from rich.text import Text
+
+    from chronos.storage.db import list_pins
+
+    try:
+        rows = list_pins(repo=repo)
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        Console(stderr=True).print(
+            f"Pins failed: {redact_text(str(exc))}", markup=False
+        )
+        raise typer.Exit(code=1) from exc
+    if not rows:
+        Console().print("No pinned snapshots.")
+        return
+    table = Table(title="Pinned snapshots")
+    for column in ("Snapshot", "Label", "Timestamp", "Commit", "Repository", "Note"):
+        table.add_column(column)
+    for row in rows:
+        table.add_row(
+            *(
+                Text(redact_text(str(row[key] or "—")))
+                for key in (
+                    "snapshot_id",
+                    "label",
+                    "timestamp",
+                    "git_commit",
+                    "repo_path",
+                    "note",
+                )
+            )
+        )
+    Console().print(table)

@@ -30,14 +30,14 @@ SQLite so you can compare recorded states or ask an AI investigator what changed
 
 | Record | Compare | Investigate |
 | :--- | :--- | :--- |
-| Import Bash, Zsh, and Fish history; capture live Bash/Zsh/Fish activity | See code changes, failed commands, and package/environment drift | Ask questions with local Ollama or browse an interactive Textual timeline |
+| Import Bash, Zsh, Fish, and PowerShell history; capture live shell activity | See code changes, failed commands, and package/environment drift | Ask questions with local Ollama or browse an interactive Textual timeline |
 
 **Local by default.** Collection, diffs, and the timeline work without an LLM.
 AI uses Ollama by default; cloud providers require explicit selection or opt-in
 fallback. Secret patterns are redacted before storage. See the
 [privacy details](#privacy-and-execution-boundaries) for the boundaries.
 
-> **Early release · v0.2.2** — Install from this repository. Historical comparisons
+> **Early release · v0.3.0** — Available as `chronos-agentic-cli` on PyPI. Historical comparisons
 > need recorded snapshots; Chronos cannot recover state from before collection began.
 
 ## Explore the guide
@@ -50,7 +50,9 @@ fallback. Secret patterns are redacted before storage. See the
 ## Requirements
 
 - Python **3.11+**, Git, and SQLite with **FTS5** support.
-- Linux or macOS. Live hooks support **Bash 5+**, **Zsh**, and **Fish 3.7+**.
+- Linux or macOS. Live hooks support **Bash 5+**, **Zsh**, **Fish 3.7+**, and **PowerShell**.
+  PowerShell integration targets 5.1+/7+; live tests run on PowerShell 7 on Linux.
+  The full CLI test matrix remains Linux/macOS.
 - Ollama and a tool-capable model for local AI investigations. Collection,
   comparisons, and timeline browsing work without a model server.
 - Node/npm, Rust, and uv are optional snapshot inputs; missing tools are recorded
@@ -60,31 +62,32 @@ fallback. Secret patterns are redacted before storage. See the
 
 The PyPI distribution is `chronos-agentic-cli`; the terminal command is `chronos`.
 
-Clone the repository first:
+Install the release as an isolated command-line tool with uv or pipx:
 
 ```sh
-git clone https://github.com/SoumyadipRoy16/chronos.git
-cd chronos
+uv tool install --python 3.11 'chronos-agentic-cli==0.3.0'
+# Or:
+pipx install --python python3.11 'chronos-agentic-cli==0.3.0'
 ```
 
-From the repository root, install this checkout as an isolated command-line tool
-with either uv or pipx:
-
-```sh
-uv tool install --python 3.11 .
-```
+Run without a persistent installation:
 
 ```sh
-# Use a Python 3.11+ interpreter for pipx's tool environment.
-pipx install --python python3.11 .
+uvx --from chronos-agentic-cli==0.3.0 chronos --help
 ```
+
+For an existing installation, use `uv tool upgrade chronos-agentic-cli` or
+`pipx upgrade chronos-agentic-cli`. Run `chronos init` to migrate an existing database
+to schema 5 while preserving recorded evidence and pins. See [release notes](CHANGELOG.md).
 
 Ensure the tool executable directory is on your PATH (`uv tool update-shell` or
 `pipx ensurepath` can configure it), then open a new shell and run `chronos --help`.
 
-For development, install the locked dependencies and run from the checkout:
+For development, clone the repository and install the locked dependencies:
 
 ```sh
+git clone https://github.com/SoumyadipRoy16/chronos.git
+cd chronos
 uv sync --locked
 uv run chronos --help
 ```
@@ -121,18 +124,23 @@ chronos ask "What changed between snapshots 1 and 2?" --repo .
 
 | Command | Purpose |
 | --- | --- |
+| `chronos setup --repo .` | Preview and install shell/Git hooks with profile backups |
 | `chronos init` | Create or upgrade the database and create default config |
 | `chronos ingest --shell bash` | Import unseen history records |
 | `chronos snapshot --repo .` | Capture Git and environment state |
+| `chronos watch --repo .` | Record snapshots on Git/manifest drift (foreground) |
 | `chronos diff --from 1 --to 2` | Compare recorded states with a Rich summary |
 | `chronos ask "question"` | Investigate using read-only tools and an LLM |
-| `chronos hook bash` | Print a Bash hook; also supports `zsh` and `fish` |
+| `chronos hook bash` | Print a Bash hook; also supports `zsh`, `fish`, and `powershell` |
 | `chronos tui --repo .` | Browse the interactive timeline |
 | `chronos git-hook install --repo .` | Append automatic Git snapshot hooks |
 | `chronos git-hook uninstall --repo .` | Remove only Chronos Git hook blocks |
 | `chronos doctor --repo .` | Check local storage, hooks, and Ollama |
 | `chronos bisect --good <ref> --bad <ref> --cmd "pytest -q"` | Find a regression in an isolated temporary worktree |
 | `chronos export --from 1 --to 2` | Print a redacted Markdown incident summary |
+| `chronos pin 1 --label known-good` | Protect a snapshot and name it for comparisons |
+| `chronos unpin known-good --repo .` | Remove the pin without deleting the snapshot |
+| `chronos pins --repo .` | List pinned snapshots and redacted notes |
 | `chronos prune --older-than 90 --vacuum` | Remove old evidence and reclaim disk space |
 
 Every command supports `--help`.
@@ -226,14 +234,55 @@ cwd and exit codes are unknown; missing timestamps use the history file's mtime.
 
 `chronos.storage.db` provides versioned schema initialization, transactional
 connections with foreign-key enforcement, and parameterized FTS5 searches.
-Schema version 4 includes retention state and snapshot pins, alongside ingestion
+Schema version 5 adds labels and redacted notes to the existing snapshot pins,
+alongside retention state, ingestion
 checkpoints, commit records, and hook-event
 deduplication. Initialization upgrades earlier schemas while preserving records. Collectors populate the standalone `timeline_fts` index in the same
 transaction as their source records; direct SQL edits do not update it automatically.
 
+## Snapshot pins
+
+```sh
+chronos init  # Migrate existing v4 pins to schema v5, preserving their protection.
+chronos pin 1 --label known-good --note "Before the dependency upgrade" --repo .
+chronos pin 2 --label pre-upgrade --repo .
+chronos pins --repo .
+chronos diff --from pin:known-good --to now --repo .
+chronos export --from pin:known-good --to pin:pre-upgrade --repo .
+chronos ask "What changed since pin:known-good?" --repo .
+chronos unpin known-good --repo .
+```
+
+Use your recorded snapshot IDs in these examples. Labels are case-sensitive,
+unique **per repository**, and contain 1–64 ASCII letters, digits, dots,
+underscores, or hyphens. Secret-like labels are rejected; notes (up to 4,000
+characters) are redacted before storage. A pin without a label still protects
+its snapshot from pruning.
+
+Pinning the same snapshot again is safe: omitted `--label` and `--note` options
+preserve existing metadata. Supply a new unused label to rename it, or
+`--note ""` to clear its note. Unpin and re-pin without a label to remove a label.
+Duplicate labels never move a pin to another snapshot. Concurrent label claims
+are serialized in SQLite write transactions.
+
+`unpin` accepts a snapshot ID, a bare label, or `pin:<label>`. Bare numbers are
+snapshot IDs; use `pin:123` for a numeric label. Unknown labels fail clearly.
+When the same label exists in multiple repositories, choose `--repo`. A unique
+starting pin can establish the repository for diff/export; the ending reference
+must belong to that repository. AI investigations expose pin metadata to the
+model as untrusted evidence and resolve labels through read-only tools.
+
+Unpinning retains the snapshot but makes it eligible for later pruning. Pruning
+still applies its normal rules to shell events; pinning preserves the snapshot
+and its Git/package evidence, not every historical shell event. The TUI displays
+`[PINNED]` or `[pin:label]` badges on snapshot entries and inspector headers;
+press **R** to refresh after changing pins. Read-only commands never migrate the
+database; run `chronos init` before using pin writes on an older database.
+
 ## Lockfile and container drift
 
-Snapshots record SHA-256 digests of root-level `uv.lock`, `package-lock.json`,
+Snapshots record SHA-256 digests of root-level `pyproject.toml`, `package.json`,
+`uv.lock`, `package-lock.json`,
 `poetry.lock`, `Cargo.lock`, `Dockerfile`, `docker-compose.yml`, `pnpm-lock.yaml`,
 `yarn.lock`, and `compose.yaml`. File contents are never stored or indexed.
 Missing files are recorded as absent; unreadable files, symlinks, special files,
@@ -258,6 +307,44 @@ snapshot's recorded values. Unavailable observations and older snapshots without
 these fields remain unknown; they never imply a file or container was removed.
 No database migration is needed for these additive fingerprint fields.
 
+## Drift-only watching
+
+```sh
+chronos watch --repo .
+chronos watch --repo . --interval 5 --max-snapshots 20
+```
+
+`watch` stays in the foreground. Its first observation establishes a baseline
+**without creating a snapshot or database**. Subsequent checks run every 30 seconds
+by default (minimum 5), recording a snapshot only when the observed state changes.
+The default session cap is 100 new snapshots; `--max-snapshots` must be positive.
+Idle checks do not count toward the cap, so an unchanged repository can stay under
+observation indefinitely. Use `chronos snapshot` first if you want a baseline record.
+
+Checks inspect HEAD, the current branch, tracked dirty-file count, untracked-file
+count, and SHA-256 digests of **Git-tracked files in the repository root**:
+`pyproject.toml`, `package.json`, `uv.lock`, `package-lock.json`, `poetry.lock`,
+`Cargo.lock`, `Dockerfile`, `docker-compose.yml`, `pnpm-lock.yaml`, `yarn.lock`,
+and `compose.yaml`. Content is hashed in memory, never saved by the watcher.
+Manifest changes are detected even if the dirty-file count stays constant.
+Git checks disable optional index writes and filesystem-monitor hooks.
+
+This is a polling watcher, not a complete filesystem audit: it can miss changes
+reverted between checks. Ordinary source edits that leave HEAD, branch, and dirty
+counts unchanged do not trigger a snapshot. Untracked manifests contribute to the
+untracked count but are not hashed until added to Git. Nested manifests, ignored
+files, and package/container changes without Git or manifest drift do not trigger
+collection. Keep the Chronos database outside the repository to avoid observing
+its own writes. Overlapping watchers or existing Git hooks can independently
+capture the same change; the cap applies to this watch session only.
+
+On drift, watch uses the normal redacted snapshot pipeline, including environment
+collection. It never requests an LLM. Ctrl-C/SIGINT or SIGTERM interrupts the poll
+wait immediately; an in-progress collector/snapshot is allowed to finish safely.
+The original signal handlers are restored on exit. Probe or snapshot failures
+stop with a nonzero exit status; unreadable, oversized, or symlinked tracked
+manifests are not treated as trustworthy evidence of drift.
+
 ## Time-travel comparisons
 
 ```sh
@@ -268,7 +355,7 @@ chronos diff --from commit:abc1234 --to commit:def5678 --repo /path/to/repo
 chronos diff --from "2026-12-22T10:00:00Z" --to "24 hours ago"
 ```
 
-References accept snapshot IDs, recorded commit hashes (at least seven hex
+References accept snapshot IDs, `pin:<label>`, recorded commit hashes (at least seven hex
 characters), ISO-8601 dates/timestamps, `now`, `today`, `yesterday`, and
 `N minutes/hours/days ago`. Bare numbers are snapshot IDs; use `commit:` for
 all-numeric hashes. Naive dates/timestamps use UTC. Today and yesterday mean
@@ -442,6 +529,62 @@ and fabricated tool-call references are rejected. A failed investigation never
 executes a fix. Agent tests mock every model request and need no Ollama server
 or cloud credentials.
 
+## Guided shell setup
+
+```sh
+chronos setup --repo . --dry-run  # Preview only; creates no files
+chronos setup --repo .           # Confirm profile setup, then optional Git hooks
+chronos setup --repo . --yes     # Approve both steps for unattended setup
+```
+
+Setup detects the nearest Bash, Zsh, Fish, or PowerShell parent process and shows
+exactly the block it will install. Use `--shell bash|zsh|fish|pwsh|powershell` to
+override detection and `--profile PATH` to select a custom startup file. Zsh's
+`ZDOTDIR` and Fish's `XDG_CONFIG_HOME` are respected. PowerShell's profile path is
+queried using a fresh `-NoProfile` process; for another host, such as VS Code, use
+`chronos setup --shell pwsh --profile "$PROFILE"` from that host.
+
+Only the `# >>> chronos-shell-hook >>>` / `# <<< chronos-shell-hook <<<` block is
+managed. Existing content, file permissions, encoding, and line endings are
+preserved. Before an edit, an existing profile gets a timestamped `.bak` sibling
+with private permissions. Repeating setup with the same block creates no extra
+backup. Malformed/duplicate markers, symlinks, hard links, special files, and
+profiles changed since the preview are refused. Keep backups private: they
+contain your original profile. New profiles have no previous content to back up.
+
+Missing local database/config files are initialized after approval. Supplying
+`--repo` offers Git hooks with a separate confirmation; omitting it installs only
+the shell profile block. Setup ends with `doctor`; open a **new shell** to activate
+the hook. Doctor may warn about the current shell or an unavailable Ollama server.
+`--dry-run` performs no initialization, backups, hook installation, or health probes.
+
+### PowerShell
+
+```powershell
+chronos setup --shell pwsh --profile "$PROFILE" --repo .
+# Or enable only in this session:
+chronos hook powershell | Out-String | Invoke-Expression
+chronos ingest --shell powershell
+# Custom PSReadLine history location:
+chronos ingest --shell powershell --history-file (Get-PSReadLineOption).HistorySavePath
+```
+
+The prompt hook preserves your prompt output and `LASTEXITCODE`, redacts commands
+before transport, and sends metadata over stdin to a bounded background recorder.
+It reports success/failure as 0/1 rather than attributing a potentially stale native
+exit code. It uses the previous prompt's directory as the command's starting cwd.
+Recording is best effort: oversized events, sensitive working-directory paths,
+and events beyond four active workers are dropped. A slow worker does not block
+the prompt; pending events can be lost when the shell exits. Restricted PowerShell
+language mode may prevent the helper from loading; `doctor` reports activation.
+Setup does not change PowerShell execution policy.
+
+History ingestion uses PSReadLine's UTF-8 `ConsoleHost_history.txt` and reconstructs
+[PSReadLine multiline records](https://github.com/PowerShell/PSReadLine/blob/master/PSReadLine/History.cs)
+before whole-command redaction. Incomplete trailing records wait until the next
+import. Repeated imports and appended history are idempotent. Historical cwd and
+exit status remain unknown; timestamps fall back to the history file's mtime.
+
 ## Live shell hooks
 
 Enable a hook in your current interactive shell:
@@ -470,12 +613,12 @@ if the recorder is slow; skipped entries can still be imported from saved histor
 For startup-file integration with an installed `chronos` executable, add
 `eval "$(chronos hook bash)"` to `.bashrc`, or
 `eval "$(chronos hook zsh)"` to `.zshrc`, or `chronos hook fish | source` inside an
-interactive guard in `~/.config/fish/config.fish`. Chronos only prints the hook; it never
-edits these files. The generated hook uses the interpreter that generated it,
+interactive guard in `~/.config/fish/config.fish`. `chronos hook` only prints the
+hook; `chronos setup` can install it after preview and confirmation. The generated hook uses the interpreter that generated it,
 so regenerate it if that environment is moved or removed. Bash 3/4 are not
 supported by the live hook; their saved histories can still be imported.
 
-Hooks capture the start time, starting cwd, final exit code and approximate
+Bash, Zsh, and Fish hooks capture the start time, starting cwd, final exit code and approximate
 wall-clock duration of each interactive command entry. Logging runs in a
 disowned background process. Raw commands travel over an anonymous stdin pipe,
 not command-line arguments or temporary files, and are redacted before both
@@ -494,7 +637,7 @@ shell event. Recording is best effort; abrupt shell/process termination and
 oversized entries (over 1 MiB) may lose an event. Hook records and bulk history
 imports are separate streams and can overlap.
 
-Schema version 4 retains hook-event deduplication and adds maintenance metadata.
+Schema version 5 retains hook-event deduplication and maintenance metadata.
 Run `chronos init` to upgrade an existing database before pruning.
 No hook reads `.env` files or runs the captured command a second time.
 
@@ -615,6 +758,9 @@ Real hook tests require Bash 5+, Zsh, and Fish 3.7+; install modern Bash on macO
 on PATH before running the suite. Zsh/Fish tests skip only when the corresponding shell is unavailable.
 `CHRONOS_TEST_FISH` can select a locally installed Fish binary; Fish integration
 tests use a pseudo-terminal to exercise actual interactive execution events.
+PowerShell tests use `pwsh` when available, or `CHRONOS_TEST_PWSH` to select its
+executable; these live tests skip when it is unavailable. Watcher tests also cover
+real SIGINT/SIGTERM shutdown and use deterministic polling for drift scenarios.
 
 [GitHub Actions CI](.github/workflows/ci.yml) runs on Linux and macOS with Python
 3.11, 3.12, 3.13, and 3.14. Each job installs the locked dependencies, checks Ruff
@@ -624,7 +770,7 @@ in a separate environment. CI installs all three required shells and needs no AP
 ## Database retention
 
 ```sh
-chronos init                         # Upgrade existing databases to schema 4.
+chronos init                         # Upgrade existing databases to schema 5.
 chronos prune --older-than 90
 chronos prune --older-than 90 --keep-snapshots 3 --vacuum
 ```
@@ -637,8 +783,7 @@ reported instead of being guessed.
 
 By default, the newest snapshot in **each repository** is kept; use
 `--keep-snapshots N` to change that count, or `0` to disable this protection.
-Snapshots referenced by the `snapshot_pins` table are always preserved. The pin
-registry is a storage-level facility; there is no pin/unpin CLI in this release.
+Snapshots pinned with `chronos pin` are always preserved until `chronos unpin`.
 Protected snapshot evidence can therefore be older than the requested cutoff.
 
 A fixed retention watermark prevents later imports or delayed hook events from
@@ -653,6 +798,43 @@ require extra disk space and an exclusive write lock. If it fails, the command
 reports that pruning already committed and exits nonzero; close other connections
 and retry. Without vacuum, SQLite may retain freed pages for reuse.
 
+## Homebrew formula tooling
+
+There is no published Homebrew tap configured by this repository. The manual
+[Homebrew workflow](.github/workflows/homebrew.yml) is an opt-in template for a
+**published PyPI release**. It produces a tested formula
+artifact for review, with no tap credentials, commits, or automatic publication.
+
+To prepare a formula locally on a machine with Homebrew:
+
+```sh
+brew tap-new yourname/chronos
+# Replace RELEASE_VERSION with your published version (without the v prefix).
+uv run --no-project python scripts/render_homebrew_formula.py \
+  --version "$RELEASE_VERSION" \
+  --output "$(brew --repository yourname/chronos)/Formula/chronos-agentic-cli.rb"
+brew update-python-resources yourname/chronos/chronos-agentic-cli \
+  --package-name chronos-agentic-cli --version "$RELEASE_VERSION" \
+  --install-dependencies
+brew install --build-from-source yourname/chronos/chronos-agentic-cli
+brew test yourname/chronos/chronos-agentic-cli
+```
+
+The renderer fetches bounded PyPI metadata with a timeout, validates the project,
+version, non-yanked source archive, download host, and SHA-256 checksum, and writes
+a deterministic formula scaffold. It refuses to overwrite existing output files.
+It does not execute downloaded package code. The generated formula declares Python
+3.13, Git, and build-time Rust; Homebrew installs into a private virtual environment.
+
+The scaffold alone is **not an install-ready formula**: run Homebrew's
+[dependency-resource generator](https://docs.brew.sh/Language-Specific-Formulae#python-dependency-and-resources)
+to pin every dependency and checksum, then build and test it. The workflow performs
+those steps on macOS and uploads the resulting formula only on success. Dependency
+resolution follows that published release's constraints, rather than this checkout's
+`uv.lock`. Review the resource versions and the tested artifact before copying it
+into your own tap. Native dependency builds may require additional formula changes
+as upstream packages evolve.
+
 ## Packaging
 
 Build a source distribution and wheel:
@@ -662,7 +844,12 @@ uv build --no-sources
 uv run --no-project --with ./dist/*.whl python scripts/smoke_package.py
 ```
 
-The smoke test runs outside the checkout against the installed console script:
+If `dist/` contains older wheels, pass the exact newly built wheel to `--with`
+instead of the wildcard.
+
+The smoke test runs outside the checkout against the installed console script.
+It also starts `watch`, verifies an idle baseline, changes repository state, and
+checks that exactly one snapshot reaches the session cap:
 it initializes a temporary database, imports history twice, creates Git snapshots,
 compares them, and exercises the packaged background hook receiver. It checks
 FTS indexing and secret redaction without any model requests.
@@ -693,21 +880,19 @@ Before the first release, configure the PyPI project/pending publisher for:
 | Workflow | `release.yml` |
 | GitHub environment | `pypi` |
 
-Create the matching `pypi` GitHub environment and configure its release protections.
-Update the package version and lockfile together, verify locally, then intentionally
-create and push the matching tag. This implementation does not create tags or
-publish a package; the publisher/environment still require account-side setup.
+The repository uses the `pypi` GitHub environment and a matching Trusted Publisher.
+For a fork, configure your own PyPI publisher and environment first. Update the
+package version and lockfile together, verify locally, then create and push the
+matching tag to publish through the verified release workflow.
 
-Once a release from **this repository** has been published and verified, installation
-can use the index package:
+Published releases use the index package:
 
 ```sh
 uvx --from chronos-agentic-cli chronos --help
 pipx install chronos-agentic-cli
 ```
 
-Until then, use the checkout-based installation above. For a one-off run directly
-from a checkout:
+For a one-off run directly from a development checkout:
 
 ```sh
 uvx --from . chronos --help

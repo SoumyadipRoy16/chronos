@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import os
 import re
 import shlex
@@ -12,6 +11,8 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+
+from chronos.core.file_lock import file_lock
 
 HOOK_NAMES = ("post-checkout", "post-merge", "post-rewrite")
 START = b"# >>> chronos-hook >>>"
@@ -156,7 +157,7 @@ def _write(file: HookFile) -> None:
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(file.content)
-            os.fchmod(stream.fileno(), file.mode)
+            os.chmod(name, file.mode)
         os.replace(name, file.path)
     finally:
         Path(name).unlink(missing_ok=True)
@@ -171,9 +172,7 @@ def manage_hooks(repo: Path, *, install: bool) -> list[str]:
     directory.mkdir(parents=True, exist_ok=True)
     # Keep the lock file: unlinking it would allow two different locks concurrently.
     lock_path = directory / ".chronos-hook.lock"
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "rb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with file_lock(lock_path):
         originals = [read_hook(directory / name) for name in HOOK_NAMES]
         plans: list[tuple[HookFile, HookFile]] = []
         for original in originals:

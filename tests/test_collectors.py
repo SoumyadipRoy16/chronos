@@ -15,7 +15,7 @@ from chronos.collectors.git_collector import collect_git
 from chronos.collectors.shell_collector import ingest_history, parse_history
 from chronos.core import snapshot
 from chronos.security.redactor import REDACTED, redact, redact_text
-from chronos.storage.db import connect, initialize_database, search
+from chronos.storage.db import SCHEMA_VERSION, connect, initialize_database, search
 
 
 @pytest.mark.parametrize(
@@ -306,7 +306,7 @@ def test_migration(tmp_path: Path) -> None:
         )
     initialize_database(database)
     with connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert db.execute("SELECT command FROM shell_events").fetchone()[0] == "pytest"
         assert db.execute("SELECT count(*) FROM history_sources").fetchone()[0] == 0
 

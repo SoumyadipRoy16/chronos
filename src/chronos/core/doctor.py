@@ -142,7 +142,7 @@ def check_shell_hooks() -> list[Check]:
     """An exported signal is evidence, not proof of parent-shell function state."""
     active = os.environ.get("CHRONOS_SHELL_HOOK")
     checks = []
-    for shell in ("bash", "zsh", "fish"):
+    for shell in ("bash", "zsh", "fish", "powershell"):
         reported = active == shell
         checks.append(
             Check(
@@ -153,6 +153,8 @@ def check_shell_hooks() -> list[Check]:
                 else "No activation signal in this process environment",
                 ""
                 if reported
+                else "chronos hook powershell | Out-String | Invoke-Expression"
+                if shell == "powershell"
                 else "chronos hook fish | source in Fish."
                 if shell == "fish"
                 else f'eval "$(chronos hook {shell})" in that shell.',

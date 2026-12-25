@@ -1,0 +1,60 @@
+# Opt-in template: generates a tested artifact, never pushes to a tap.
+# Run after the requested version is available on PyPI. Review the artifact
+# and copy it into your own Homebrew tap's Formula/ directory.
+name: Homebrew formula
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published chronos-agentic-cli version (e.g. 0.3.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  formula:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - name: Check out tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.15"
+          python-version: "3.13"
+      - name: Generate a formula in an isolated local tap
+        run: |
+          brew tap-new chronos/generated
+          formula_path="$(brew --repository chronos/generated)/Formula/chronos-agentic-cli.rb"
+          uv run --no-project python scripts/render_homebrew_formula.py \
+            --version "$RELEASE_VERSION" --output "$formula_path"
+      - name: Resolve pinned dependency resources
+        run: |
+          brew update-python-resources chronos/generated/chronos-agentic-cli \
+            --package-name chronos-agentic-cli --version "$RELEASE_VERSION" \
+            --install-dependencies
+      - name: Build and test the formula
+        run: |
+          brew install --build-from-source chronos/generated/chronos-agentic-cli
+          brew test chronos/generated/chronos-agentic-cli
+          mkdir -p homebrew-artifact
+          cp "$(brew --repository chronos/generated)/Formula/chronos-agentic-cli.rb" \
+            homebrew-artifact/chronos-agentic-cli.rb
+      - name: Upload the verified formula for review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: homebrew-formula
+          path: homebrew-artifact/chronos-agentic-cli.rb
+          if-no-files-found: error
+          retention-days: 14

@@ -95,7 +95,7 @@ def test_integrity_failure_and_query_only(
     connection.close.assert_called_once()
 
 
-@pytest.mark.parametrize("shell", ["bash", "zsh", "fish", ""])
+@pytest.mark.parametrize("shell", ["bash", "zsh", "fish", "powershell", ""])
 def test_shell_signals_are_explicit_not_guesses(
     shell: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -106,7 +106,8 @@ def test_shell_signals_are_explicit_not_guesses(
         if check.status == "OK":
             assert "not independently verified" in check.detail
     if shell != "fish":
-        assert "chronos hook fish | source" in checks[-1].hint
+        fish = next(check for check in checks if check.name == "Fish hook")
+        assert "chronos hook fish | source" in fish.hint
 
 
 def test_hook_status_no_creation_then_install_and_disable(tmp_path: Path) -> None:
@@ -240,6 +241,7 @@ def test_cli_table_exit_status_and_read_only_defaults(
         "Bash hook",
         "Zsh hook",
         "Fish hook",
+        "Powershell hook",
         "Ollama",
     ):
         assert label in result.output

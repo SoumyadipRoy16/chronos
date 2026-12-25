@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from chronos.collectors.env_collector import LOCKFILES
 from chronos.security.redactor import REDACTED, redact_text
-from chronos.storage.db import SCHEMA_VERSION, get_db_path
+from chronos.storage.db import SCHEMA_VERSION, get_db_path, resolve_pin_id
 
 
 class SnapshotPoint(BaseModel):
@@ -117,7 +117,7 @@ def _time_reference(value: str, now: datetime) -> datetime:
         return _utc(datetime.fromisoformat(value))
     except ValueError:
         raise ValueError(
-            "Use a snapshot ID, recorded commit hash, ISO-8601 timestamp, "
+            "Use a snapshot ID, pin:<label>, recorded commit hash, ISO-8601 timestamp, "
             "'now', 'today', 'yesterday', or 'N hours/days ago'"
         ) from None
 
@@ -411,6 +411,10 @@ def compare_timeline(
         db.execute("BEGIN")
         if db.execute("PRAGMA user_version").fetchone()[0] > SCHEMA_VERSION:
             raise ValueError("Database schema is newer than this Chronos version")
+        # Resolve the starting pin before repository inference. A label shared by
+        # repositories requires --repo; never silently choose the newest match.
+        if isinstance(start, str) and start.startswith("pin:"):
+            start = resolve_pin_id(db, start[4:], repo)
         rows = db.execute("SELECT * FROM snapshots").fetchall()
         if not rows:
             raise ValueError("No snapshots found; run 'chronos snapshot' first")
@@ -431,6 +435,8 @@ def compare_timeline(
                     "Multiple repositories recorded; select one with --repo"
                 )
             rows = [row for row in rows if row["repo_path"] == match["repo_path"]]
+        if isinstance(end, str) and end.startswith("pin:"):
+            end = resolve_pin_id(db, end[4:], Path(rows[0]["repo_path"]))
         a, lower = _resolve(start, rows, clock)
         b, upper = _resolve(end, rows, clock)
         if lower > upper:

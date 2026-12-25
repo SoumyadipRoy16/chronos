@@ -15,7 +15,7 @@ from chronos.collectors import hook_collector
 from chronos.collectors.hook_collector import HookEvent, process_event, snapshot_target
 from chronos.core.hooks import render_hook
 from chronos.security.redactor import REDACTED
-from chronos.storage.db import connect, initialize_database, search
+from chronos.storage.db import SCHEMA_VERSION, connect, initialize_database, search
 
 
 def payload(command: str, cwd: Path, status: int = 0) -> bytes:
@@ -253,7 +253,7 @@ def test_schema_upgrade_preserves_existing_events(tmp_path: Path) -> None:
         )
     initialize_database(database)
     with connect(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert db.execute("SELECT command FROM shell_events").fetchone()[0] == "pytest"
 
 
