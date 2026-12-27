@@ -140,13 +140,17 @@ chronos ask "What changed between snapshots 1 and 2?" --repo .
 | `chronos ingest --shell bash` | Import unseen history records |
 | `chronos snapshot --repo .` | Capture Git and environment state |
 | `chronos watch --repo .` | Record snapshots on Git/manifest drift (foreground) |
+| `chronos repos` | List tracked repositories and evidence counts |
+| `chronos mcp --repo .` | Serve read-only investigation tools to coding agents |
+| `chronos service install --repo . --dry-run` | Preview a user-level background watcher |
+| `chronos service install/uninstall/status --repo .` | Manage or inspect a background watcher |
 | `chronos diff --from 1 --to 2` | Compare recorded states with a Rich summary |
 | `chronos ask "question"` | Investigate using read-only tools and an LLM |
 | `chronos hook bash` | Print a Bash hook; also supports `zsh`, `fish`, and `powershell` |
 | `chronos tui --repo .` | Browse the interactive timeline |
 | `chronos git-hook install --repo .` | Append automatic Git snapshot hooks |
 | `chronos git-hook uninstall --repo .` | Remove only Chronos Git hook blocks |
-| `chronos doctor --repo .` | Check local storage, hooks, and Ollama |
+| `chronos doctor --repo .` | Check local storage, hooks, watcher services, and Ollama |
 | `chronos bisect --good <ref> --bad <ref> --cmd "pytest -q"` | Find a regression in an isolated temporary worktree |
 | `chronos export --from 1 --to 2` | Print a redacted Markdown incident summary |
 | `chronos pin 1 --label known-good` | Protect a snapshot and name it for comparisons |
@@ -154,7 +158,8 @@ chronos ask "What changed between snapshots 1 and 2?" --repo .
 | `chronos pins --repo .` | List pinned snapshots and redacted notes |
 | `chronos prune --older-than 90 --vacuum` | Remove old evidence and reclaim disk space |
 
-Every command supports `--help`.
+Every command supports `--help`. For `service`, choose one subcommand: `install`,
+`uninstall`, or `status`.
 
 ## Architecture
 
