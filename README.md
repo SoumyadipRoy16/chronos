@@ -19,6 +19,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](#requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e)](LICENSE)
 [![Local first](https://img.shields.io/badge/local--first-SQLite-0891b2?logo=sqlite&logoColor=white)](#privacy-and-execution-boundaries)
+[![M8ven Score](https://m8ven.ai/badge/mcp/soumyadiproy16/chronos)](https://m8ven.ai/mcp/soumyadiproy16/chronos?s=readme)
 
 [Quickstart](#quickstart) · [Installation](#installation) · [Commands](#commands) · [Architecture](#architecture) · [Contributing](CONTRIBUTING.md)
 
