@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1 — 2026-12-29
+
+- Complete all four MCP boolean tool hints, with explicit same-named handlers.
+- Limit each MCP process to 120 tool calls per rolling minute.
+- Publish a privacy policy and MCP security/handler review guide.
+- Add annotation, handler, rate-limit and no-network regression coverage.
+- Link privacy policy and owner-scoped homepage in package metadata.
+
 ## 0.4.0 — 2026-12-25
 
 - Add `chronos repos`: read-only repository summaries with disk status, snapshot

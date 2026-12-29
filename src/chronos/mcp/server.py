@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sys
+import time
+from collections import deque
 from contextlib import redirect_stdout
 from importlib.metadata import version
 from io import TextIOWrapper
@@ -25,6 +27,7 @@ from chronos.storage.db import read_pins
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_MESSAGE = 65536
+MAX_TOOL_CALLS_PER_MINUTE = 120
 
 
 class RepoArguments(Arguments):
@@ -98,6 +101,7 @@ class MCPServer:
         self.tools = ScopedTools(repo=self.repo, db_path=db_path)
         self.initialized = False
         self.ready = False
+        self._call_times: deque[float] = deque()
 
     def call(self, params: dict[str, Any]) -> dict[str, Any]:
         if set(params) - {"name", "arguments", "_meta"}:
@@ -121,27 +125,30 @@ class MCPServer:
                 -32602, "Invalid arguments or repository outside server scope"
             )
         try:
-            if name == "chronos_search_history":
-                result = self.tools.search_shell_history(**args)
-            elif name == "chronos_timeline_diff":
-                result = compare_timeline(
-                    args["from_ref"],
-                    args["to_ref"],
-                    repo=self.repo,
-                    db_path=self.tools.db_path,
-                    include_unknown_cwd=False,
-                ).model_dump(mode="json")
-            elif name == "chronos_inspect_commit":
-                result = self.tools.inspect_git_commit(**args)
-            elif name == "chronos_last_successful_command":
-                result = self.tools.find_last_successful_command(args["pattern"])
-            else:
-                with self.tools._connect() as db:
-                    pins = read_pins(db, self.repo)
-                    result = {
-                        "pins": [dict(row) for row in pins[:100]],
-                        "truncated": len(pins) > 100,
-                    }
+            now = time.monotonic()
+            while self._call_times and now - self._call_times[0] >= 60:
+                self._call_times.popleft()
+            if len(self._call_times) >= MAX_TOOL_CALLS_PER_MINUTE:
+                return {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "Tool call rate limit reached; retry after one minute."
+                            ),
+                        }
+                    ],
+                    "isError": True,
+                }
+            self._call_times.append(now)
+            handlers = {
+                "chronos_search_history": self.chronos_search_history,
+                "chronos_timeline_diff": self.chronos_timeline_diff,
+                "chronos_inspect_commit": self.chronos_inspect_commit,
+                "chronos_last_successful_command": self.chronos_last_successful_command,
+                "chronos_list_pins": self.chronos_list_pins,
+            }
+            result = handlers[name](**args)
             data = bounded_result(safe_evidence(result))
             return {
                 "content": [{"type": "text", "text": json.dumps(data)}],
@@ -160,6 +167,41 @@ class MCPServer:
                     }
                 ],
                 "isError": True,
+            }
+
+    def chronos_search_history(
+        self, query: str, start_time: str | None = None, end_time: str | None = None
+    ) -> dict[str, Any]:
+        """Search scoped recorded commands through read-only SQLite FTS5."""
+        return self.tools.search_shell_history(
+            query=query, start_time=start_time, end_time=end_time
+        )
+
+    def chronos_timeline_diff(self, from_ref: str, to_ref: str) -> dict[str, Any]:
+        """Compare scoped snapshots using read-only SQLite and local Git reads."""
+        return compare_timeline(
+            from_ref,
+            to_ref,
+            repo=self.repo,
+            db_path=self.tools.db_path,
+            include_unknown_cwd=False,
+        ).model_dump(mode="json")
+
+    def chronos_inspect_commit(self, sha: str) -> dict[str, Any]:
+        """Read a validated local commit message and diff statistics; never fetch."""
+        return self.tools.inspect_git_commit(sha)
+
+    def chronos_last_successful_command(self, pattern: str) -> dict[str, Any]:
+        """Read the latest scoped exit-code-zero event matching a glob."""
+        return self.tools.find_last_successful_command(pattern)
+
+    def chronos_list_pins(self) -> dict[str, Any]:
+        """Read up to 100 scoped snapshot pins without changing the database."""
+        with self.tools._connect() as db:
+            pins = read_pins(db, self.repo)
+            return {
+                "pins": [dict(row) for row in pins[:100]],
+                "truncated": len(pins) > 100,
             }
 
     def handle(self, message: Any) -> dict[str, Any] | None:
@@ -224,6 +266,7 @@ class MCPServer:
                             "annotations": {
                                 "readOnlyHint": True,
                                 "destructiveHint": False,
+                                "idempotentHint": True,
                                 "openWorldHint": False,
                             },
                         }

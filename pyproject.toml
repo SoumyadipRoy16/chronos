@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "chronos-agentic-cli"
-version = "0.4.0"
+version = "0.4.1"
 description = "Local-first Git, shell, and environment archaeology"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -38,6 +38,8 @@ dependencies = [
 chronos = "chronos.cli:app"
 
 [project.urls]
+Homepage = "https://github.com/SoumyadipRoy16/chronos"
+"Privacy Policy" = "https://github.com/SoumyadipRoy16/chronos/blob/main/PRIVACY.md"
 Repository = "https://github.com/SoumyadipRoy16/chronos"
 Issues = "https://github.com/SoumyadipRoy16/chronos/issues"
 
@@ -48,7 +50,7 @@ dev = ["pytest>=8", "ruff>=0.6"]
 packages = ["src/chronos"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/docs", "/src", "/tests", "/scripts", "/pyproject.toml", "/uv.lock", "/README.md", "/CONTRIBUTING.md", "/CHANGELOG.md", "/AGENTS.md", "/LICENSE"]
+include = ["/docs", "/src", "/tests", "/scripts", "/pyproject.toml", "/uv.lock", "/README.md", "/CONTRIBUTING.md", "/CHANGELOG.md", "/AGENTS.md", "/LICENSE", "/PRIVACY.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

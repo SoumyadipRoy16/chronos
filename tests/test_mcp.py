@@ -365,3 +365,59 @@ def test_protocol_version_negotiation(evidence: tuple[Path, Path]) -> None:
         assert (
             roundtrip(*evidence, initialize)[0]["result"]["protocolVersion"] == expected
         )
+
+
+def test_all_annotations_and_named_handlers(evidence: tuple[Path, Path]) -> None:
+    response = roundtrip(*evidence, *handshake(), request("tools/list"))[-1]
+    for tool in response["result"]["tools"]:
+        assert tool["annotations"] == {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        }
+        assert callable(getattr(MCPServer, tool["name"]))
+        assert all(type(value) is bool for value in tool["annotations"].values())
+
+
+def test_rate_limit_and_recovery(
+    evidence: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from chronos.mcp import server as module
+
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(module.time, "monotonic", clock)
+    server = MCPServer(*evidence)
+    handler = Mock(return_value={"pins": []})
+    monkeypatch.setattr(server, "chronos_list_pins", handler)
+    params = {"name": "chronos_list_pins", "arguments": {}}
+    for _ in range(module.MAX_TOOL_CALLS_PER_MINUTE):
+        assert not server.call(params)["isError"]
+    assert server.call(params)["isError"]
+    assert handler.call_count == module.MAX_TOOL_CALLS_PER_MINUTE
+    clock.return_value = 160.0
+    assert not server.call(params)["isError"]
+    assert handler.call_count == module.MAX_TOOL_CALLS_PER_MINUTE + 1
+
+
+def test_mcp_no_python_network_calls(
+    evidence: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket
+    from unittest.mock import Mock
+
+    blocked = Mock(side_effect=AssertionError("Network access forbidden"))
+    monkeypatch.setattr(socket, "create_connection", blocked)
+    monkeypatch.setattr(socket.socket, "connect", blocked)
+    replies = roundtrip(
+        *evidence,
+        *handshake(),
+        call("chronos_search_history", query="pytest"),
+        call("chronos_timeline_diff", from_ref="1", to_ref="2"),
+        call("chronos_last_successful_command", pattern="pytest*"),
+        call("chronos_list_pins"),
+    )
+    assert all(not reply["result"]["isError"] for reply in replies[1:])
+    blocked.assert_not_called()

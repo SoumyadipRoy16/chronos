@@ -148,6 +148,13 @@ def main() -> None:
         assert [response["id"] for response in responses] == [1, 2, 3]
         assert responses[0]["result"]["serverInfo"]["version"] == package.version
         assert len(responses[1]["result"]["tools"]) == 5
+        for tool in responses[1]["result"]["tools"]:
+            assert tool["annotations"] == {
+                "readOnlyHint": True,
+                "destructiveHint": False,
+                "idempotentHint": True,
+                "openWorldHint": False,
+            }
         assert responses[2]["result"]["isError"] is False
         pin_data = json.loads(responses[2]["result"]["content"][0]["text"])
         assert pin_data["data"]["pins"][0]["label"] == "base"
