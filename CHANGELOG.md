@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2 — 2026-12-31
+
+- Fix Windows snapshots and watcher manifest hashing: use a native read-only
+  file handle instead of unsupported POSIX flags, reject reparse points, and
+  preserve binary bytes when hashing.
+
 ## 0.4.1 — 2026-12-29
 
 - Complete all four MCP boolean tool hints, with explicit same-named handlers.

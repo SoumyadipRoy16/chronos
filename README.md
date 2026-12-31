@@ -38,7 +38,7 @@ AI uses Ollama by default; cloud providers require explicit selection or opt-in
 fallback. Secret patterns are redacted before storage. See the
 [privacy policy](PRIVACY.md) and [privacy details](#privacy-and-execution-boundaries) for the boundaries.
 
-> **Early release · v0.4.1** — Package name: `chronos-agentic-cli`. Historical comparisons
+> **Early release · v0.4.2** — Package name: `chronos-agentic-cli`. Historical comparisons
 > need recorded snapshots; Chronos cannot recover state from before collection began.
 
 ## Explore the guide
@@ -66,23 +66,23 @@ The PyPI distribution is `chronos-agentic-cli`; the terminal command is `chronos
 Install the release as an isolated command-line tool with uv or pipx:
 
 ```sh
-uv tool install --python 3.11 'chronos-agentic-cli==0.4.1'
+uv tool install --python 3.11 'chronos-agentic-cli==0.4.2'
 # Or:
-pipx install --python python3.11 'chronos-agentic-cli==0.4.1'
+pipx install --python python3.11 'chronos-agentic-cli==0.4.2'
 ```
 
 Run without a persistent installation:
 
 ```sh
-uvx --from chronos-agentic-cli==0.4.1 chronos --help
+uvx --from chronos-agentic-cli==0.4.2 chronos --help
 ```
 
 To replace an older version pin, reinstall the selected release:
 
 ```sh
-uv tool install --force 'chronos-agentic-cli==0.4.1'
+uv tool install --force 'chronos-agentic-cli==0.4.2'
 # Or, if you use pipx:
-pipx install --force 'chronos-agentic-cli==0.4.1'
+pipx install --force 'chronos-agentic-cli==0.4.2'
 chronos init
 ```
 
@@ -965,7 +965,7 @@ Build a source distribution and wheel:
 ```sh
 uv build --no-sources
 uv run --isolated --no-project \
-  --with ./dist/chronos_agentic_cli-0.4.1-py3-none-any.whl \
+  --with ./dist/chronos_agentic_cli-0.4.2-py3-none-any.whl \
   python scripts/smoke_package.py
 ```
 

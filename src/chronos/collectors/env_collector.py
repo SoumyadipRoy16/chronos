@@ -17,6 +17,7 @@ from typing import Any
 
 import psutil
 
+from chronos.security.files import open_nofollow
 from chronos.security.redactor import REDACTED, redact_text
 
 LOCKFILES = (
@@ -45,8 +46,7 @@ def collect_lockfiles(
         if name not in LOCKFILES:
             raise ValueError("Only allowlisted root manifests can be hashed")
         try:
-            # Nonblocking open avoids hanging on FIFOs; never follow a symlink.
-            fd = os.open(path / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            fd = open_nofollow(path / name)
             with os.fdopen(fd, "rb") as stream:
                 before = os.fstat(stream.fileno())
                 if (
